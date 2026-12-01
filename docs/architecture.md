@@ -23,7 +23,7 @@ Glucoscope is a self-hosted, server-rendered web app for viewing blood glucose d
 | Views | `src/views/layouts`, `src/views/pages`, `src/views/partials` | LiquidJS templates. All HTML is rendered on the server. |
 | Static assets | `public/` | Served at the site root. Today only `css/styles.css`. |
 
-This is the MVC layout the owner chose (`PROJECT_PLAN.md` § 9, § 13 "Folder structure"). **Planned** directories that don't exist yet: `src/utils/` and `database/`.
+This is the MVC layout the owner chose (`PROJECT_PLAN.md` § 9, § 13 "Folder structure"). **Planned** directory that does not exist yet: `src/utils/`. `database/` now contains the T-009 operator tooling.
 
 ### Request flow
 
@@ -41,7 +41,7 @@ A request passes through the middleware chain in `contracts.md` § 2. Static fil
 - **Health data** (glucose readings, manual entries, day comments; **planned**, none stored yet) is **sensitive**. The owner's rule is that admins never see it (`PROJECT_PLAN.md` § 3; `contracts.md` § 9 I8).
 - **Personal account data** (**planned**): email, display name, time zone (`PROJECT_PLAN.md` § 10). This is PII.
 - **Credentials:** `DATABASE_URL` / `PGPASSWORD` today; password hashes and per-user upload secrets are planned.
-- **Logs may contain sensitive data.** The error handler and the pool error listener log **full error objects** (`errorHandler.js:18`, `db.js:7`). Once tables exist, PostgreSQL error details can include row values, which could be health data. **Decided (T-005, [ADR 0002](./decisions/0002-database-migrations.md) § 10):** a database error may be logged only as its `code`, `constraint`, `table`, `column`, `routine` and a query or request label. Its `message`, `detail`, `hint`, `where`, `position`, `stack` and the error object itself are never logged. This is planned invariant I9 (`contracts.md` § 9), built and made binding in **T-011**. Until then the gap is open. No real glucose data may be uploaded before T-011 lands, so the week-2 xDrip phone test uses synthetic readings (owner's decision, 2026-11-20). Where logs go and how long they are kept: T-006.
+- **Logs may contain sensitive data.** The global error handler still logs full error objects (`errorHandler.js:18`) and remains T-011 scope. The pool listener and `checkConnection` now use the safe formatter. T-009 CLI/startup paths log only approved fields/code and labels. No real glucose data may be uploaded before T-011 lands, so the week-2 xDrip phone test uses synthetic readings (owner's decision, 2026-11-20). Where logs go and how long they are kept: T-006.
 - **Backup files (planned, T-010) are a sensitive store.** They are full `pg_dump`s, so they hold every user's PII, credentials and health data. They are kept in `BACKUP_DIR`, outside the repo and not under `/tmp`, with the directory at mode 700 and each file at mode 600. The newest 5 are kept, and their contents are never logged. A deleted account stays in backups until those 5 rotate past it. See ADR 0002 § 6. Where `BACKUP_DIR` lives on the server, and how it is protected off the machine: T-006.
 - **Database roles (decided, built in T-011):** `glucoscope_owner` owns the schema and is used only by the `db:*` scripts, through `MIGRATION_DATABASE_URL`, which sits in a separate env file the app never loads. The app connects as `glucoscope_app`, which can only read and write rows, so an SQL injection cannot `DROP` or `ALTER` tables. Today no role exists in the repo on `main`.
 - **Cloudflare decrypts traffic at its edge**, so health data passes through a third party in readable form. The owner has accepted this, and it is to be disclosed in the README (`PROJECT_PLAN.md` § 8).
@@ -80,16 +80,16 @@ See `contracts.md` § 10: no auth, sessions, CSRF protection, validation, rate l
 
 | Failure | Behaviour | Evidence |
 |---|---|---|
-| DB refuses connections | Pages that don't query the DB still work. `/health` → 503 `{"status":"unavailable"}`, and `err.message` is logged. | `homeController.js:7-10`, `db.js:15-23` |
-| DB host unreachable (packets dropped) | With no `connectionTimeoutMillis`, `/health` waits for the operating system's TCP connect timeout (OS-dependent, on the order of minutes on Linux) before returning 503. Cloudflare may time out first. Requests beyond the pool's 10 connections queue with no limit. `PGCONNECT_TIMEOUT` has no effect. Fix: T-009 carries the reviewed `connectionTimeoutMillis` fix from the owner's database work (`tasks/T-005.md`, follow-up tasks). | `db.js:3`; `node_modules/pg/lib/client.js:116`; `contracts.md` § 1 R2 |
+| DB refuses connections | Pages that don't query the DB still work once the app is running. `/health` → 503 `{"status":"unavailable"}`. At startup, `waitForDatabase()` retries and the server does not listen until it succeeds. | `homeController.js`, `src/models/db.js`, `server.js` |
+| DB host unreachable (packets dropped) | `connectionTimeoutMillis: 5000` bounds each connection/pool wait. Startup retries up to 10 attempts with 2-second delays, up to approximately 68 seconds. | `src/models/db.js`; `server.js`; `contracts.md` § 1 R2 |
 | The error page itself fails to render | Express's built-in final handler responds, with a stack trace unless `NODE_ENV=production` | Express 5 default behaviour; `contracts.md` § 3.3 |
-| Idle pool client errors (for example a DB restart) | Logged, and the process keeps running | `db.js:5-8` |
+| Idle pool client errors (for example a DB restart) | Logged as a safe label and SQLSTATE code, and the process keeps running | `src/models/db.js` |
 | Uncaught error in a handler | Express 5 forwards sync throws and rejected promises to `errorHandler` → HTML error page (500), full error logged | `errorHandler.js` |
 | `listen` fails (port in use) | Throws, and the process exits | `server.js:5-6` |
 | Process crash or reboot | Planned: a system service or PM2 restarts it (`PROJECT_PLAN.md` § 8). **What is installed is `UNKNOWN` (T-006).** | — |
 | Shutdown | No graceful shutdown hook. The pool is never ended. | `server.js` |
 
-Logging is `console.log` / `console.error` to stdout and stderr only (`server.js:7`, `db.js:7,20`, `errorHandler.js:18`). Full error objects are logged for ≥500 errors and for pool errors. Where logs go on the server is `UNKNOWN` (T-006).
+Logging is `console.log` / `console.error` to stdout and stderr only. The pool listener and `checkConnection()` log a safe label and SQLSTATE code; only the global `errorHandler` still logs full error objects, remaining T-011 scope. Where logs go on the server is `UNKNOWN` (T-006).
 
 ## 4. Cost shape
 
@@ -116,10 +116,10 @@ Logging is `console.log` / `console.error` to stdout and stderr only (`server.js
 | Test runner | built-in `node:test` | in code (T-004, `npm test`) | No extra dependency |
 
 ### 5.2 Dependency inventory (from `package-lock.json`)
-- **Direct runtime dependencies:** `express` 5.3.0 (MIT), `liquidjs` 10.30.1 (MIT), `pg` 8.23.1 (MIT). No dev dependencies.
+- **Direct runtime dependencies:** `express` 5.3.0 (MIT), `liquidjs` 10.30.1 (MIT), `pg` 8.23.1 (MIT). **Development dependency:** `pg-connection-string` 2.14.1 (MIT), used by database guards.
 - **Full tree:** 81 packages. Licenses: 74 MIT, 6 ISC, 1 BSD-3-Clause. All are permissive.
 - **Load-bearing (expensive to replace):** Express (every route and middleware), LiquidJS (every template), and PostgreSQL / `pg` (all planned data, SQL-specific features).
-- **Vulnerability scanning:** none. CI runs no `npm audit` or dependency scan. Version ranges in `package.json` are caret (`^`), and the lockfile pins exact versions.
+- **Vulnerability scanning:** `npm audit --audit-level=high` passed with zero vulnerabilities during the T-009 build. Version ranges in `package.json` are caret (`^`), and the lockfile pins exact versions.
 
 ## 6. Testing
 
@@ -129,7 +129,7 @@ Logging is `console.log` / `console.error` to stdout and stderr only (`server.js
 |---|---|---|---|
 | Unit | `node:test` + `node:assert` | `npm test` | `src/models/db.js` exports (`test/db.test.js`); the error handler called directly (`test/errorHandler.test.js`) |
 | Integration (HTTP) | `node:test` + `node:http` against the real app on `127.0.0.1`, random port | `npm test` | Every route and middleware contract in `contracts.md` §§ 1–4 (`test/app.test.js`, `test/app.production.test.js`); error handling through a test-only app built around the exported middleware (`test/errorHandler.test.js`) |
-| DB integration | `node:test` against a disposable PostgreSQL | **Decided, not built** (ADR 0002 § 7, built in T-009): `npm run test:db` runs the files in `test-db/`, which is outside the `npm test` glob. Files run one at a time (`--test-concurrency=1`), without the tripwire, as a non-superuser, against `glucoscope_test`. Four guards run before any `DROP`. In CI, the step runs in the required `scripts` job against a digest-pinned `postgres:17.x` service. | Migrations, seeds, models and queries |
+| DB integration | `node:test` against PostgreSQL | `npm run test:db` runs `test-db/` outside the `npm test` glob, serially and without the tripwire, against `glucoscope_test`. Guards precede destructive setup. The suite covers migration validation/rollback/locking, atomic reset (with a documented commit boundary for `no-transaction` migrations), seeds, role ownership, client cleanup and startup timeout/retry behavior. CI runs it in the `scripts` job against a digest-pinned PostgreSQL 17.11 service. | Migrations, seeds, models and queries |
 | End-to-end | — | not planned yet | — |
 
 Each **Guarded by** entry in `contracts.md` names the test file that covers it.
@@ -142,7 +142,7 @@ Each **Guarded by** entry in `contracts.md` names the test file that covers it.
   - **Tripwire:** `test/setup.js`, preloaded into every test process, replaces `pg.Client.prototype.connect`, through which every real connection path goes. A global `afterEach` **fails** any test that reached it, even when app code swallows the error (as `checkConnection` does). `test/db.test.js` proves it counts a hit, and `test/tripwire.test.js` runs a deliberately bad test file (`test/fixtures/tripwire-hit.js`) in a child process and proves the hit **fails** it, on whatever Node version runs the suite. Limit: a hit from work that outlives its test is counted against the next test, so tests await every query.
 - **HTTP:** `test/helpers/server.js` starts an app on a loopback port and sends raw requests with `node:http`, not `fetch`, because `fetch` percent-encodes `<` and would hide escaping bugs. It ignores a socket reset that arrives after a response (the 413 case), and closes all connections when the file ends.
 - **Errors that no production route raises** (thrown, rejected, out-of-range `err.status`) are tested in a test-only app that borrows the real app's views and Liquid engine (`app.engines['.liquid']`; a test fails loudly if Express stops storing it there). Production routes are not changed to make errors testable.
-- **Not guarded by a test**, and why (`contracts.md`): `PORT` (only `server.js` reads it; no test starts `server.js`), `DATABASE_URL` (tests never connect; DB tests come with T-009), the production template cache (not observable), the unreachable-database hang (T-009), and the CSS class coupling and the "Not present" middleware list (review only).
+- **Not guarded by a test**, and why (`contracts.md`): `PORT` (the successful startup test uses a dynamically allocated port), the production template cache (not observable), and the CSS class coupling and the "Not present" middleware list (review only). Startup refusal and successful listen/health, database retry/timeout behavior, reset rollback, role ownership and client cleanup are covered in `test-db/`.
 
 **Flake policy:** a flaky test is a bug. Fix it or delete it. Never retry until green.
 
@@ -168,7 +168,7 @@ No staging environment exists. Other differences (host, DB, Cloudflare) are outs
 
 ### Continuous Integration (as it is)
 `.github/workflows/checks.yml`, which runs on every PR and on pushes to `main`/`master`:
-- **`scripts` job:** shellcheck (pinned and checksummed) over the hooks and scripts, then `sh scripts/test/run-all.sh`.
+- **`scripts` job:** shellcheck (pinned and checksummed) over the hooks, scripts and database init scripts, then `sh scripts/test/run-all.sh`; it starts a digest-pinned PostgreSQL 17.11 service, runs both repository init scripts, and runs `npm run test:db` as `glucoscope_app`.
 - **`procedure` job:** `scripts/ci-checks.sh` / `scripts/ci-pr-checks.sh`. These check for placeholders, secrets, task IDs and the `/docs` consensus trailer.
 - **App tests (T-004)** run in the `scripts` job, after the gate suites: `actions/setup-node` pinned by commit SHA (v7.1.0), Node **22.9.0** (the `engines` floor), its package cache **off** (a cache shared between PR and `main` runs could be poisoned), then `npm ci --ignore-scripts` and `npm test`. They sit in that job on purpose: its check is required, and a new job or a matrix would not be (a matrix renames the check). Which Node version production runs is T-006. The CI pin and the `engines` floor move together: a Node upgrade bumps both. setup-node downloads the Node binary **without a pinned checksum** (unlike shellcheck); the action itself is pinned by SHA.
 - **Branch protection (confirmed 2026-11-18).** The ruleset `protection-main` is active on the default branch. Read through the GitHub API (`repos/V3rilen/glucoscope/rulesets`) after the owner set it up. It:
@@ -190,7 +190,7 @@ No staging environment exists. Other differences (host, DB, Cloudflare) are outs
 
 ## 8. Verification
 
-Checked on 2026-11-17: components from `git ls-files` (excluding `node_modules`); request flow and middleware from `src/app.js` line by line; failure modes from `src/models/db.js`, `src/controllers/homeController.js`, `src/middleware/errorHandler.js` and `server.js`; pool defaults from `node_modules/pg-pool/index.js`; versions and licenses from `package-lock.json` (81 packages counted by script); CI from `.github/workflows/checks.yml` and `scripts/test/run-all.sh`; owner decisions from `PROJECT_PLAN.md` (§ 2–3 and § 7–9 "decided"; § 11 "decided for now, open to change"). Reviewers re-checked these claims against the source (`tasks/T-001.5.md`). **T-004 (2026-11-18):** § 6 was rewritten from the files in `test/` and `package.json`, and checked by running `npm test` (41 tests after the build review, 0 failures, three runs in a row, and again with `NODE_ENV=production` and an unreachable `DATABASE_URL` set in the shell). A test that forgets to fake the database was shown to fail. The CI step was checked against `scripts/test/test-ci-wiring.sh`. The setup-node commit was checked to be the commit tag `v7.1.0` points to, and part of `actions/setup-node`'s own history. **T-005 (2026-11-20):** § 2 (logs, backups, roles), § 3 (the unreachable-host fix), § 6 (the DB integration row) and § 7 (release and rollback) were updated from ADR 0002. Nothing in `src/`, `test/` or `.github/` changed, so the earlier checks still hold.
+Checked on 2026-11-17: components from `git ls-files` (excluding `node_modules`); request flow and middleware from `src/app.js` line by line; failure modes from `src/models/db.js`, `src/controllers/homeController.js`, `src/middleware/errorHandler.js` and `server.js`; versions and licenses from `package-lock.json`; CI from `.github/workflows/checks.yml` and `scripts/test/run-all.sh`; owner decisions from `PROJECT_PLAN.md`. **T-004 (2026-11-18):** the app suite was rebuilt and passes. **T-005 (2026-11-20):** migration architecture and logging decisions were updated from ADR 0002. **T-009 (2026-12-01):** the runner, seeds, reset tooling, Docker/CI PostgreSQL setup and current contracts were checked against `database/`, `src/models/db.js`, `server.js`, `.github/workflows/checks.yml`, and `test-db/`; `npm test` passes 45/45, `npm run test:db` passes 45/45 against the disposable local PostgreSQL database, procedure checks pass, and `npm audit --audit-level=high` reports zero vulnerabilities. Startup refusal and successful listen/health are covered by the database integration suite.
 
 ---
 

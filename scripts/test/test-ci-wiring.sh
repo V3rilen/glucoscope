@@ -43,6 +43,17 @@ check_runall() {
     END { exit !found }' "$r/$ci_file" || echo "FAIL: scripts/test/run-all.sh is not a step in $ci_file"
 }
 
+check_database_job() {
+  r=$1 f="$r/$ci_file"
+  [ -f "$f" ] || return 0
+  grep -q 'run: npm run test:db' "$f" || echo "FAIL: the scripts job does not run test:db"
+  grep -q 'NODE_ENV: test' "$f" || echo "FAIL: test:db has no NODE_ENV: test"
+  grep -qE 'image: postgres:17\.[0-9]+@sha256:[0-9a-f]{64}' "$f" || echo "FAIL: the CI Postgres image is not digest-pinned with a PostgreSQL 17 minor tag"
+  grep -q 'pg_isready -h 127.0.0.1' "$f" || echo "FAIL: the CI Postgres healthcheck does not use TCP"
+  grep -q 'TEST_DATABASE_URL:.*glucoscope_test' "$f" || echo "FAIL: TEST_DATABASE_URL is not pointed at glucoscope_test"
+  grep -q 'TEST_DATABASE_URL: postgres://glucoscope_app:' "$f" || echo "FAIL: TEST_DATABASE_URL uses a superuser or unexpected role"
+}
+
 # check_pins <root>: one "FAIL: ..." line per shellcheck pin problem in the CI file.
 check_pins() {
   r=$1
@@ -244,6 +255,7 @@ expect_fail() {
 echo "test-ci-wiring.sh"
 
 report "the workflow runs scripts/test/run-all.sh ($root)" "$(check_runall "$root")"
+report "the workflow runs guarded PostgreSQL tests" "$(check_database_job "$root")"
 report "the workflow pins shellcheck once, by checksum ($root)" "$(check_pins "$root")"
 report "every job runs on the same pinned runner image ($root)" "$(check_images "$root")"
 report "the GitHub workflow runs with least privilege ($root)" "$(check_gh_privs "$root")"

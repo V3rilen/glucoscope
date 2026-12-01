@@ -20,7 +20,7 @@ Every request goes through the middleware chain in § 2 in order. There are exac
 
 **R1, invariant:** `GET /` renders HTML with status 200 and needs no database. **Blast radius:** the header brand link and the "Home" nav link (`src/views/partials/header.liquid:3,5`) and the "Back to home" link on the error page (`src/views/pages/error.liquid:5`) all point here. **Guarded by:** `test/app.test.js` (status, content type, layout and page content).
 
-**R2, invariant:** the path stays `/health`. The status is `200` only when `SELECT 1` succeeds, otherwise `503`. The body is `{"status":"ok"|"unavailable"}` and never includes error details. It runs one database query per request. **Known gap:** the pool sets no `connectionTimeoutMillis` (§ 6). A refused connection fails fast and returns 503. An **unreachable** host makes `/health` wait until the operating system's TCP connect timeout expires, which depends on the OS and is on the order of minutes on Linux. Only then does it return 503. Cloudflare may give up with its own timeout first. While this happens, requests beyond the pool's 10 connections queue with no limit. `PGCONNECT_TIMEOUT` does **not** help (§ 7.2). The fix (`connectionTimeoutMillis`) is carried into T-009 from the owner's reviewed database work. **Blast radius:** `README.md` documents the 200/503 behaviour. Any uptime monitor pointed at it is `UNKNOWN — needs human confirmation` (T-006). **Guarded by:** `test/app.test.js` (healthy → 200 with one `SELECT 1`; failing → 503 with no error detail). The unreachable-host hang is not guarded (T-009).
+**R2, invariant:** the path stays `/health`. The status is `200` only when `SELECT 1` succeeds, otherwise `503`. The body is `{"status":"ok"|"unavailable"}` and never includes error details. `connectionTimeoutMillis: 5000` bounds connection and pool-queue waits. `server.js` waits for `waitForDatabase()` before listening, so startup failure means no HTTP server. The default retry schedule can take up to approximately 68 seconds. **Blast radius:** `README.md`, uptime monitors, `src/models/db.js` and `server.js`. **Guarded by:** `test/app.test.js` and `test-db/startup.test.js` for startup success, unset URL, retry exhaustion and silent-host timeout; `test-db/server.test.js` covers startup refusal and successful listen/health.
 
 **R3, invariant:** static files are served at the root, not under `/public`. Static responses are sent **before** the `Cache-Control` middleware and the form parser, so they do **not** carry `Cache-Control: private, no-store` (§ 2). Nothing with user data may ever be put in `public/`. **Blast radius:** `src/views/layouts/main.liquid:7` links `/css/styles.css`. Moving the mount or the file breaks every page's styling. **Guarded by:** `test/app.test.js` (`/css/styles.css` with `public, max-age=0`, no `/public` prefix, `GET /css` → 301; `/views/…` and `/src/views/…` template paths → 404 with no template source).
 
@@ -109,9 +109,12 @@ Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/
 | `src/middleware/errorHandler.js` | `notFound(req, res, next)` | Calls `next(err)` with `err.status = 404`, message `Not found: <originalUrl>` | `src/app.js:43` |
 | | `errorHandler(err, req, res, next)` | § 3.3. **Must keep 4 parameters.** | `src/app.js:44` |
 | `src/models/db.js` | `query(text, params?)` → `Promise<pg.QueryResult>` | Thin pass-through to `pool.query`. `params` is optional. **Errors propagate** to the caller and so to the global error handler. Values must always be passed as `$1`-style parameters, never concatenated into `text` (comment at line 10; § 9 I4). | No callers yet |
-| | `checkConnection()` → `Promise<boolean>` | Runs `SELECT 1`. Returns `true` or `false` and **never throws**. On failure it logs `err.message` only. | `src/controllers/homeController.js:8` |
+| | `checkConnection()` → `Promise<boolean>` | Runs `SELECT 1`. Returns `true` or `false` and **never throws**. On failure it uses the safe database formatter. | `src/controllers/homeController.js:8` |
+| | `withClient(fn)` → `Promise<unknown>` | Checks out one client, runs `fn(client)`, and destroys the client after callback errors, open transactions, connection errors, or held advisory locks. | `database/*.js` |
+| | `DatabaseStartupError` | Error class used for sanitized startup failures. | `server.js` |
+| | `waitForDatabase({ attempts = 10, delayMs = 2000 })` → `Promise<void>` | Retries transient connection failures, fails fast on permanent failures, and throws `DatabaseStartupError` with a `Next:` step. | `server.js` |
 
-**Guarded by:** `src/app.js` → `test/app.test.js` (no `listen` on import, I6). Routes and controllers → `test/app.test.js`. `notFound`, `errorHandler` → `test/errorHandler.test.js`. `query`, `checkConnection` → `test/db.test.js` (`text` and `params` passed through unchanged, errors propagate, `SELECT 1`, logs only `err.message`).
+**Guarded by:** `src/app.js` → `test/app.test.js` (no `listen` on import, I6). Routes and controllers → `test/app.test.js`. `notFound`, `errorHandler` → `test/errorHandler.test.js`. `query`, `checkConnection`, and `withClient` → `test/db.test.js` plus `test-db/withClient.test.js`; database CLI, reset, migration, seed, role and startup interfaces → `test-db/` coverage.
 
 **Import side effect:** importing `src/models/db.js` immediately creates the `pg.Pool` (line 3) and attaches an `error` listener (lines 6–8). Connections open lazily, on the first query. `pool.end()` is never called, and there is no shutdown hook in `server.js`.
 
@@ -119,9 +122,9 @@ Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/
 
 ## 6. Data contracts
 
-PostgreSQL is the only datastore, reached through `src/models/db.js`. **There are no application tables, migrations or SQL files** (verified, see `data-model.md`). The only SQL the app runs is `SELECT 1` (`db.js:17`).
+PostgreSQL is the only datastore, reached through `src/models/db.js` and operator CLIs in `database/`. The migrations folder currently contains only `.gitkeep`; `schema_migrations` is created at runtime by `ensureHistory()`. Application tables are T-013.
 
-Pool configuration: only `connectionString` is set. Everything else uses the `pg` 8.23.1 / `pg-pool` 3.14.0 defaults: `max` 10 (`node_modules/pg-pool/index.js:89`), `idleTimeoutMillis` 10000 (`pg-pool/index.js:98-99`), **no `connectionTimeoutMillis`**, and no explicit SSL (§ 7).
+Pool configuration sets `connectionString`, `connectionTimeoutMillis: 5000` and `allowExitOnIdle: true`; `max` remains 10 and no explicit SSL is configured. `withClient(fn)` destroys clients after errors, open transactions or advisory locks. `waitForDatabase()` retries transient failures and fails fast on permanent connection errors.
 
 Table-level contracts and the planned schema: see [`data-model.md`](./data-model.md).
 
@@ -137,7 +140,7 @@ The app reads env vars through `process.env`. `npm start` and `npm run dev` load
 | `PORT` | `server.js:3` | optional | `3000` | Listening port | no |
 | `DATABASE_URL` | `src/models/db.js:3` | Effectively required. If unset, `pg` falls back to the `PG*` vars and its own defaults (localhost:5432, OS user) | none | PostgreSQL connection string | **yes**, it contains the DB password |
 
-`.env.example` lists exactly these three. **Guarded by:** `NODE_ENV` → `test/app.production.test.js` and the production case in `test/errorHandler.test.js`; whether production really sets it is T-006. `PORT` → not guarded: only `server.js` reads it, and no test starts `server.js` (a deploy smoke check belongs to T-006). `DATABASE_URL` → not guarded: tests never connect to a database (the tripwire in `test/setup.js` fails any test that tries; `test/tripwire.test.js` proves it); DB integration tests come with T-009 (`test:db`, [ADR 0002](./decisions/0002-database-migrations.md) § 7).
+`.env.example` lists `NODE_ENV`, `PORT`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `DATABASE_URL` and `TEST_DATABASE_URL`. Current `db:*` CLIs use `DATABASE_URL`; `MIGRATION_DATABASE_URL` is future T-011 scope. `TEST_DATABASE_URL` must name `glucoscope_test` and is used only by `test:db`. The compose passwords are secrets.
 
 ### 7.2 Read implicitly by `pg` (not referenced in app code, but they change behaviour)
 From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1). If `DATABASE_URL` is set, its values take precedence. These vars fill only the fields the URL leaves out (`connection-parameters.js:59-61, 9-23`).
@@ -164,7 +167,7 @@ From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1
 
 | Category | Inventory |
 |---|---|
-| Third-party integrations called by code | **PostgreSQL only** (`src/models/db.js`). Failure: `query` rejects, which leads to a 500 error page, and `checkConnection` returns `false`, which leads to a `/health` 503. Timeout: none configured (§ 6). |
+| Third-party integrations called by code | **PostgreSQL only** (`src/models/db.js`, `database/`). Failure: `query` rejects, `checkConnection` returns `false`, and startup retries or exits. Timeout: 5 seconds for pool connection/queue waits (§ 6). |
 | Infrastructure in the request path, not called by code | **Cloudflare**, the owner's decision in `PROJECT_PLAN.md` § 8. The app's only coupling is M4 (`trust proxy`) and M7 (`no-store`). How the origin is connected and its SSL mode are `UNKNOWN — needs human confirmation` (T-006). |
 | Events, queues, webhooks published or consumed | **None** (grep finds no emitter, queue or webhook code) |
 | Scheduled jobs and cron | **None** in the repo. DB backups (`pg_dump`) are planned in `PROJECT_PLAN.md` § 8 but do not exist (T-006). |
@@ -182,11 +185,11 @@ From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1
 | I6 | `src/app.js` never calls `listen`; only `server.js` does | § 5 | Tests could no longer import the app without opening a port | `test/app.test.js` |
 | I7 | No secret is committed. Secrets live only in `.env` (gitignored). | `.gitignore`, `.githooks/pre-commit`, `scripts/ci-checks.sh` | Credential leak | the secret scan in the pre-commit hook and CI (`scripts/test/test-pre-commit.sh`, `test-ci-checks.sh`) |
 | I8 | Glucose and other health data is never sent to an admin view (owner decision, `PROJECT_PLAN.md` § 3) | Planned. No data exists yet. | Privacy breach. Becomes a code-level contract when the first data route lands. | n/a until built |
-| I9 | **Planned (T-005, [ADR 0002](./decisions/0002-database-migrations.md) § 10); binding from T-011.** A database error (`err instanceof pg.DatabaseError`) is logged only as `code`, `constraint`, `table`, `column`, `routine` and a query or request label. Its `message`, `detail`, `hint`, `where`, `position`, `stack` and the error object itself are never logged. A non-database error that carries a database message is not logged verbatim. | Planned for the pool listener (`src/models/db.js:7`), `checkConnection` (`db.js:20`), `src/middleware/errorHandler.js`, the startup wait (`waitForDatabase` and `server.js`, coming in T-009) and the migration runner. **Today the pool listener and `errorHandler` log full error objects, and `checkConnection` logs `err.message`** (`architecture.md` § 2; § 5). | Health data and emails echoed in PostgreSQL messages reach the logs | n/a until T-011 |
+| I9 | T-009's new migration, seed, reset, startup and CLI paths log only a label and SQLSTATE code; they never log messages, details, URLs, passwords, query text or row values. The pool listener and `checkConnection` are outside T-009's acceptance scope but currently use the same allowlisted formatter; `errorHandler` still logs full errors and remains T-011 work. | `database/lib/output.js`, `database/lib/migrator.js`, `database/lib/seeder.js`, `src/models/db.js`, `server.js` | Health data and emails echoed in PostgreSQL messages reach logs | T-009 tests; global error handling T-011 |
 
 ## 10. Absent today (recorded as fact so no one assumes otherwise)
 
-There is no authentication, no sessions, no roles, no CSRF protection, no input validation, no rate limiting, no security headers beyond M2 and M7 (no CSP, no HSTS), no JSON body parser, no request logging, no graceful shutdown, no `npm audit` or dependency scan in CI, no migrations, and no deployment configuration in the repo. `express-session`, `bcrypt` and `connect-pg-simple` are **decided but not installed** (`PROJECT_PLAN.md` § 2, ADR 0001).
+There is no authentication, no sessions, no app tables, no CSRF protection, no input validation, no rate limiting, no security headers beyond M2 and M7 (no CSP, no HSTS), no JSON body parser, no request logging, no graceful shutdown, and no deployment configuration in the repo. The migration runner, seed loaders, reset tooling and CI test database now exist; schema v1 is T-013. `express-session`, `bcrypt` and `connect-pg-simple` are **decided but not installed**.
 
 ## 11. Verification
 

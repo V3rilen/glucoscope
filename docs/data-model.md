@@ -1,6 +1,6 @@
 # Data Model — Glucoscope
 
-> **Status: descriptive. There are no application tables.** PostgreSQL is a real datastore (the app holds a connection pool), but no schema, migration or SQL file exists yet. § 4 lists the owner's planned data rules, labelled **planned**. The draft schema is linked, not copied, because the owner has marked it *proposed*.
+> **Status: descriptive.** There are no application tables yet. T-009 provides the migration runner and creates `schema_migrations` at runtime; schema v1 and real seed rows are T-013.
 
 ## 1. Datastore
 
@@ -10,7 +10,7 @@
 | Driver | `pg` 8.23.1 (`pg-pool` 3.14.0) | `package-lock.json` |
 | Connection | one module-level `pg.Pool`, created when `src/models/db.js` is imported | `src/models/db.js:3` |
 | Config | `connectionString: process.env.DATABASE_URL` only. Other fields come from `PG*` env vars or pg defaults. | `contracts.md` § 7 |
-| Pool settings | pg-pool defaults: `max` 10, `idleTimeoutMillis` 10000, **no `connectionTimeoutMillis`**, no explicit `ssl` | `node_modules/pg-pool/index.js:89,98-99` |
+| Pool settings | `max` 10, `connectionTimeoutMillis` 5000, `allowExitOnIdle: true`, no explicit `ssl` | `src/models/db.js` |
 | Lifecycle | connects lazily on first query; `error` listener logs idle-client errors; **never ended** (no shutdown hook) | `db.js:5-8`; `server.js` |
 | PostgreSQL server version | **Target: PostgreSQL 17** ([ADR 0002](./decisions/0002-database-migrations.md) § 8). The owner's dev container (`postgres:17` image, on the unmerged `wip/database-setup` branch) reported `17.11` on 2026-11-19. T-009 pins the minor version in compose and CI. Production: `UNKNOWN` (T-006). | `postgres --version` in the container, 2026-11-19 |
 | DB role and privileges | **Decided** (ADR 0002 § 11, built in T-011): `glucoscope_owner` owns the schema and runs the `db:*` scripts; `glucoscope_app` serves requests with `SELECT`/`INSERT`/`UPDATE`/`DELETE` only. On the server: `UNKNOWN` (T-006). `.env.example` names a role `glucoscope_app` and a database `glucoscope` as example values only. | `.env.example` |
@@ -18,7 +18,7 @@
 
 ## 2. Tables
 
-**None.** The only SQL the app runs is `SELECT 1` in `checkConnection()` (`src/models/db.js:17`).
+`schema_migrations` is the only table currently created by repository code. It has `version integer PRIMARY KEY CHECK (version BETWEEN 1 AND 9999)`, `filename text NOT NULL UNIQUE`, `checksum text NOT NULL` constrained to 64 lowercase hex characters, and `applied_at timestamptz NOT NULL DEFAULT now()`. It contains no PII. `db:migrate`, `db:seed`, and `db:reset` consume it; restore and role grants are planned T-010/T-011 consumers. Application tables are T-013.
 
 Session storage (`connect-pg-simple`'s `session` table) is planned but not installed.
 
@@ -27,7 +27,7 @@ Session storage (`connect-pg-simple`'s `session` table) is planned but not insta
 - All SQL goes through `query(text, params?)` in `src/models/db.js`, which passes it to `pool.query`.
 - **Values must be passed as `$1`-style parameters, never concatenated into SQL text** (`db.js:10`; `contracts.md` § 9 I4).
 - `query` lets errors propagate, so they reach the global error handler and render a 500 page. Model functions may catch errors and return consistent empty results where that is the right behaviour; this pattern is allowed by the course rubric and recorded in `PROJECT_PLAN.md` § 9.
-- `checkConnection()` is the one function that swallows errors: it returns `false` and logs `err.message`.
+- `checkConnection()` is the one function that swallows errors: it returns `false` and uses the database logging formatter. The global error handler still logs full errors and is T-011 scope.
 
 ## 4. Planned data rules (owner decisions, not yet in code)
 
@@ -51,11 +51,11 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
   - **Files:** mode 600, never logged.
   - **Retention:** the newest 5 are kept.
   - **Privacy note:** a deleted account's data stays in backups until the newest 5 have rotated past it.
-- **Database errors must not reach the logs with values in them.** Invariant I9 (`contracts.md` § 9) is planned now and becomes binding in T-011.
+- **Database errors must not reach the logs with values in them** in T-009's new CLI/startup paths. The broader I9 invariant becomes binding for remaining application paths in T-011.
 
 ## 6. How to change the schema safely
 
-**Decided in [ADR 0002](./decisions/0002-database-migrations.md) (T-005, 2026-11-20). Built by T-009, T-010 and T-011.** None of it exists in code yet. Until T-009 lands, there is no runner, and **no table may be created** (ADR 0002, Follow-ups: T-009 blocks schema v1; `tasks/T-005.md`, the dependency table).
+**Decided in [ADR 0002](./decisions/0002-database-migrations.md) (T-005, 2026-11-20).** The T-009 runner and test database are built; backups are T-010, roles are T-011, and schema v1 is T-013.
 
 ### Rules
 1. **One migration per change:** `database/migrations/NNNN_short_snake_name.sql`.
@@ -72,8 +72,9 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
    - no foreign-key column without an index.
 4. **Markers.**
    - A destructive file starts with `-- migrate:destructive`, and running it needs `--confirm-destructive`.
-   - A file that cannot run inside a transaction (for example `CREATE INDEX CONCURRENTLY`) starts with `-- migrate:no-transaction` and holds one statement.
+   - A file that cannot run inside a transaction (for example `CREATE INDEX CONCURRENTLY`) starts with `-- migrate:no-transaction`; the one-statement rule is review-enforced, not parsed at runtime.
    - Either marker makes the change Risky tier with Data Engineer sign-off.
+   - `db:reset` runs ordinary migrations and seeds in the same transaction as schema replacement. If a pending migration uses `-- migrate:no-transaction`, reset commits the schema replacement before applying that migration and its seeds; failures after that boundary cannot roll back the replacement.
 5. **Backfills.**
    - A backfill runs inside the migration's transaction, except on `glucose_readings` and `events`. On those two tables it runs as batched updates outside the transaction, with a progress check and Data Engineer review.
    - Migrations never depend on rows from `seed.sql`.
@@ -88,11 +89,11 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
 9. **Every new table or column** is added to § 2 of this file in the same pull request, with its PII classification and consumers.
 10. **SQL uses parameters only** (§ 3).
 
-### Not built yet
+### Remaining work
 
 | Piece | Task | Blocks |
 |---|---|---|
-| Runner, `seed.sql`/`seed-test.sql`, `db:reset`, test database, CI Postgres | T-009 | schema v1 |
+| Schema v1 tables and real seed rows | T-013 | application routes |
 | Backup before migrating, `db:restore` | T-010 | T-006 (any production deploy) |
 | Owner/app role split, logging invariant I9 | T-011 | T-006, and any upload of real glucose data |
 
@@ -101,17 +102,15 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
 
 ## 7. Verification
 
-Checked on 2026-11-17:
-- `find . -path ./node_modules -prune -o -name '*.sql' -print` returned nothing.
-- Grep for `CREATE TABLE`, `migrat` and `schema` outside `node_modules` matched only docs, task and agent markdown.
-- No `database/` or `migrations/` directory exists.
-- Grep for SQL in `src/` found only `SELECT 1` (`db.js:17`).
-- Pool defaults were read from `node_modules/pg-pool/index.js`.
+Checked against the current repository on 2026-11-21:
+- `database/` contains the migration runner, seed/reset CLIs, init scripts and `migrations/.gitkeep`; no application migration has landed yet.
+- `schema_migrations` DDL was reconciled with `database/lib/migrator.js`.
+- Pool settings were reconciled with `src/models/db.js`; PostgreSQL 17.11 is pinned in compose and CI.
 
 The Data Engineer re-checked these claims against the repo (`tasks/T-001.5.md`).
 
 **T-005 (2026-11-20):** § 1, § 5 and § 6 were rewritten from ADR 0002.
-- The claims "no SQL file and no `database/` or `migrations/` directory on `main`" were re-checked on branch `chore/migration-tooling` with `git ls-files`.
+- T-009 added the runtime `schema_migrations` contract and the review-enforced no-transaction single-statement rule.
 - The PostgreSQL version was read with `postgres --version` inside the owner's dev container.
 - The `glucose_readings` growth figure (288 readings a day per user, about 105k a year) comes from `PROJECT_PLAN.md` § 9.
 

@@ -47,6 +47,8 @@ On macOS, download the matching `darwin` file from the same release page and ver
 
 On Windows, `winget install koalaman.shellcheck` (or `scoop install shellcheck`) installs the current release, which may not be the CI version; run it from Git Bash with the same arguments.
 
+CI also shellchecks the database init scripts. Locally, add `database/docker-init/*.sh` to the same command when reviewing database changes.
+
 ## Customizing for your stack
 
 These hooks are intentionally stack-neutral. Formatter/linter/type-checker checks for `[insert language here]` go in the marked slot in `.github/workflows/checks.yml`.
