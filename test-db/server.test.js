@@ -8,6 +8,7 @@ import http from "node:http";
 import path from "node:path";
 import { guardedTestUrl } from "./helpers/testDb.js";
 
+const GOOD_SECRET = "test-only-session-secret-0123456789abcdef";
 const repoRoot = path.resolve(import.meta.dirname, "..");
 let testUrl;
 before(async () => { testUrl = await guardedTestUrl(); });
@@ -21,7 +22,7 @@ async function freePort() {
 }
 
 function startServer(env) {
-  const child = spawn(process.execPath, ["server.js"], { cwd: repoRoot, env: { PATH: process.env.PATH, NODE_ENV: "test", ...env } });
+  const child = spawn(process.execPath, ["server.js"], { cwd: repoRoot, env: { PATH: process.env.PATH, NODE_ENV: "test", SESSION_SECRET: GOOD_SECRET, ...env } });
   let output = "";
   child.stdout.on("data", (chunk) => { output += chunk; });
   child.stderr.on("data", (chunk) => { output += chunk; });
@@ -83,6 +84,38 @@ test("server waits for a healthy database, listens, and /health returns 200", as
     for await (const chunk of response) body += chunk;
     assert.equal(response.statusCode, 200);
     assert.deepEqual(JSON.parse(body), { status: "ok" });
+  } finally {
+    server.child.kill("SIGTERM");
+    await server.exited;
+  }
+});
+
+const badSecrets = [
+  ["unset", undefined],
+  ["31 characters", "a".repeat(31)],
+  ["the .env.example placeholder", "change-me-to-a-long-random-string-of-at-least-32-characters"],
+];
+for (const [name, secret] of badSecrets) {
+  test(`server exits 1 with a Next: line and never prints the value when SESSION_SECRET is ${name}`, async () => {
+    const port = await freePort();
+    const env = { PORT: String(port), DATABASE_URL: testUrl, SESSION_SECRET: secret };
+    const server = startServer(env);
+    assert.equal(await server.exitWithin(10000), 1);
+    assert.match(server.output(), /SESSION_SECRET.*Next: set SESSION_SECRET in \.env/s);
+    if (secret) assert.ok(!server.output().includes(secret));
+    assert.equal(await listening(port), false);
+  });
+}
+
+test("a 32 character SESSION_SECRET starts the server (AC13)", async () => {
+  const port = await freePort();
+  const server = startServer({ PORT: String(port), DATABASE_URL: testUrl, SESSION_SECRET: "b".repeat(32) });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`server did not listen: ${server.output()}`)), 15000);
+      server.child.stdout.on("data", () => { if (server.output().includes(`Glucoscope listening on port ${port}`)) { clearTimeout(timer); resolve(); } });
+      server.exited.then((code) => { clearTimeout(timer); reject(new Error(`server exited ${code}: ${server.output()}`)); });
+    });
   } finally {
     server.child.kill("SIGTERM");
     await server.exited;

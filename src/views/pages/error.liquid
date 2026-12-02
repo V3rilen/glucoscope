@@ -1,7 +1,7 @@
 {% layout 'main' %}
 {% block content %}
   <h1>{{ status }}: {{ title }}</h1>
-  <p class="lead">{{ message }}</p>
+  <p class="lead">{{ message }}{% if link %} <a href="{{ link.href }}">{{ link.text }}</a>{% endif %}</p>
   <p><a href="/">Back to home</a></p>
   {% if stack %}
     <pre class="error-stack">{{ stack }}</pre>

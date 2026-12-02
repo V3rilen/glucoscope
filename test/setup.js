@@ -13,6 +13,10 @@
 import { afterEach } from 'node:test';
 import pg from 'pg';
 
+// Pruning timers and secrets: tests run as NODE_ENV=test with their own secret.
+process.env.NODE_ENV ??= 'test';
+process.env.SESSION_SECRET ??= 'test-only-session-secret-0123456789abcdef';
+
 let hits = 0;
 
 pg.Client.prototype.connect = function tripwire(callback) {

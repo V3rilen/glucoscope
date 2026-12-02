@@ -3,6 +3,16 @@
     <a class="site-header__brand" href="/">{{ siteName }}</a>
     <nav aria-label="Main">
       <a href="/">Home</a>
+      {% if currentUser %}
+        <span class="site-header__user">{{ currentUser.displayName }}</span>
+        <a href="/account">Account</a>
+        <form class="site-header__form" method="post" action="/logout">
+          <button type="submit" class="link-button">Sign out</button>
+        </form>
+      {% else %}
+        <a href="/login">Sign in</a>
+        <a href="/register">Create account</a>
+      {% endif %}
     </nav>
   </div>
 </header>

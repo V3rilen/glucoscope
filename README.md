@@ -14,8 +14,9 @@ Requires Node.js 22.9 or newer and Docker with Compose. PostgreSQL 17 runs in th
 2. Copy `.env.example` to `.env`; set strong `POSTGRES_PASSWORD` and `APP_DB_PASSWORD` values, and use the app password in both `DATABASE_URL` and `TEST_DATABASE_URL`
 3. Start PostgreSQL: `npm run db:up`
 4. Apply the schema and default data: `npm run db:migrate`, then `npm run db:seed`
-5. Start the development server: `npm run dev`
-6. Open http://localhost:3000
+5. Set `SESSION_SECRET` in `.env` to a random string of at least 32 characters (`node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`); the app refuses to start without it
+6. Start the development server: `npm run dev`
+7. Open http://localhost:3000
 
 The passwords are applied when the volume is first created. Changing `.env` later does not change PostgreSQL; update the role with `docker compose exec db psql -U postgres -c "ALTER ROLE glucoscope_app PASSWORD 'new-password'"`, then update `.env`.
 
@@ -31,3 +32,29 @@ Run the guarded PostgreSQL integration suite with `npm run test:db`. It needs `T
 `GET /health` returns `200` when the app can reach the database and `503` when it cannot.
 
 If the database is down at startup, the app retries 10 times and then exits 1; `/health` returns 503 only after the app is running. In production, set `NODE_ENV=production` and run `npm start`.
+
+## Accounts
+
+Create an account at `/register`. There is no admin sign-up: make the first admin by promoting an existing account (the role takes effect on the next page load):
+
+```
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v email='you@example.com' <<'SQL'
+UPDATE users SET role_id = (SELECT id FROM roles WHERE name = 'admin')
+WHERE lower(email) = lower(:'email') RETURNING id, email;
+SQL
+```
+
+Expect `UPDATE 1`; `UPDATE 0` means no account has that email. Use `'clinician'` or `'user'` instead of `'admin'` for the other roles. Close or reopen registration:
+
+```
+psql "$DATABASE_URL" -c "UPDATE site_settings SET registration_open = false WHERE id = 1"
+```
+
+(use `true` to reopen).
+
+### Known limitations
+
+- No password reset: contact the site admin.
+- Registration reveals whether an email already has an account.
+- A deactivated account sees the normal sign-in error: contact the site admin.
+- Sign-in and registration are not rate-limited yet (T-016). Do not deploy publicly before it lands.

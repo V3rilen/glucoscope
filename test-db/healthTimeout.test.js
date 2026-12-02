@@ -16,6 +16,7 @@ before(async () => {
   silent = net.createServer((socket) => { accepted += 1; sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
   await new Promise((resolve) => silent.listen(0, "127.0.0.1", resolve));
   process.env.DATABASE_URL = `postgres://user:password@127.0.0.1:${silent.address().port}/glucoscope_test`;
+  process.env.SESSION_SECRET = "test-only-session-secret-0123456789abcdef"; // src/app.js requires one (T-015)
   db = await import("../src/models/db.js");
   const { default: app } = await import("../src/app.js");
   server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });

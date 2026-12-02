@@ -7,8 +7,9 @@
     <link rel="stylesheet" href="/css/styles.css">
   </head>
   <body>
-    {% render 'header', siteName: siteName %}
+    {% render 'header', siteName: siteName, currentUser: currentUser %}
     <main class="container">
+      {% render 'flash', flash: flash %}
       {% block content %}{% endblock %}
     </main>
     {% render 'footer', siteName: siteName %}

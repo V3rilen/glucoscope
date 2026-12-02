@@ -3,6 +3,10 @@ import express from 'express';
 import { Liquid } from 'liquidjs';
 import routes from './routes/index.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
+import { readSessionSecret } from './config.js';
+import { createSession } from './middleware/session.js';
+import { loadUser } from './middleware/loadUser.js';
+import { flash } from './middleware/flash.js';
 
 const rootDir = path.join(import.meta.dirname, '..');
 const viewsDir = path.join(import.meta.dirname, 'views');
@@ -37,6 +41,11 @@ app.use((req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   next();
 });
+
+// Static files stay above the session so assets never touch the store.
+app.use(createSession(readSessionSecret(process.env)));
+app.use(loadUser);
+app.use(flash);
 
 app.use(routes);
 
