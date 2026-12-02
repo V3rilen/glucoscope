@@ -50,23 +50,23 @@ export async function withClient(fn) {
     originalError = err;
     throw err;
   } finally {
-    client.removeListener("error", onError);
-    let dirty = Boolean(originalError || connectionError);
-    try {
-      const status = typeof client.getTransactionStatus === "function"
-        ? client.getTransactionStatus()
-        : "I";
-      dirty ||= status !== "I";
-      const locks = await client.query(
-        "SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'",
-      );
-      dirty ||= locks.rowCount > 0;
-    } catch (err) {
-      dirty = true;
-      if (!originalError) originalError = err;
-      databaseLog(err, "client cleanup");
+    // The error listener stays attached until release: pg emits "error" on a socket
+    // failure, and with no listener that would be an uncaught exception.
+    let dirty = Boolean(originalError || connectionError) || client.getTransactionStatus() !== "I";
+    if (!dirty) {
+      try {
+        const locks = await client.query(
+          "SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'",
+        );
+        dirty = locks.rowCount > 0;
+      } catch (err) {
+        dirty = true;
+        databaseLog(err, "client cleanup");
+      }
     }
-    client.release(dirty ? (originalError ?? connectionError ?? new Error("dirty client")) : undefined);
+    client.removeListener("error", onError);
+    // release(err) destroys the client instead of returning it to the pool.
+    client.release(dirty ? new Error("withClient: client discarded") : undefined);
   }
 }
 
@@ -82,6 +82,9 @@ const PERMANENT_ERRORS = {
 function startupNext(code) {
   if (code === "28P01" || code === "28000" || code === "3D000") {
     return "Next: check DATABASE_URL and APP_DB_PASSWORD in .env";
+  }
+  if (code === "ERR_INVALID_URL") {
+    return "Next: fix DATABASE_URL in .env (copy the format from .env.example)";
   }
   return "Next: start the database with npm run db:up";
 }

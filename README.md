@@ -11,7 +11,7 @@ CSE 340 Web Backend Development final project.
 Requires Node.js 22.9 or newer and Docker with Compose. PostgreSQL 17 runs in the container.
 
 1. Install dependencies: `npm install`
-2. Copy `.env.example` to `.env`; set strong `POSTGRES_PASSWORD` and `APP_DB_PASSWORD` values, and use the app password in `DATABASE_URL`
+2. Copy `.env.example` to `.env`; set strong `POSTGRES_PASSWORD` and `APP_DB_PASSWORD` values, and use the app password in both `DATABASE_URL` and `TEST_DATABASE_URL`
 3. Start PostgreSQL: `npm run db:up`
 4. Apply the schema and default data: `npm run db:migrate`, then `npm run db:seed`
 5. Start the development server: `npm run dev`
@@ -19,13 +19,14 @@ Requires Node.js 22.9 or newer and Docker with Compose. PostgreSQL 17 runs in th
 
 The passwords are applied when the volume is first created. Changing `.env` later does not change PostgreSQL; update the role with `docker compose exec db psql -U postgres -c "ALTER ROLE glucoscope_app PASSWORD 'new-password'"`, then update `.env`.
 
-For an existing volume, create the test database once, then rebuild development data (this deletes it):
+A new volume gets the role and both databases from `database/docker-init/` automatically. A volume created before the migration runner (T-009) needs the test database added once:
 
 1. `docker compose exec db psql -U postgres -c "CREATE DATABASE glucoscope_test OWNER glucoscope_app"`
-2. `NODE_ENV=development npm run db:reset -- --yes`
-3. `NODE_ENV=development npm run db:seed -- --test` if test fixtures are wanted
+2. `docker compose exec db psql -U postgres -d glucoscope_test -c "ALTER SCHEMA public OWNER TO glucoscope_app"`
 
-Run the guarded PostgreSQL integration suite with `npm run test:db`. It never runs against the app database.
+If that volume was filled by the old `db:setup` script, it has tables but no migration history, so `npm run db:migrate` refuses it. Rebuild it once with `NODE_ENV=development npm run db:reset -- --yes`. This **deletes all development data**, then applies every migration and loads both `seed.sql` and `seed-test.sql`.
+
+Run the guarded PostgreSQL integration suite with `npm run test:db`. It needs `TEST_DATABASE_URL` in `.env` (see `.env.example`), refuses to run unless that names `glucoscope_test`, and never touches the app database. A migration file marked `-- migrate:destructive` needs `npm run db:migrate -- --confirm-destructive`.
 
 `GET /health` returns `200` when the app can reach the database and `503` when it cannot.
 

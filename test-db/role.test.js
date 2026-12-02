@@ -10,7 +10,8 @@ test("the test suite connects as a non-superuser app role with the required priv
   const result = await client.query(`
     SELECT current_user AS user_name, r.rolsuper, r.rolcreatedb, r.rolcreaterole,
            has_schema_privilege(current_user, 'public', 'CREATE') AS public_create,
-           has_database_privilege(current_user, current_database(), 'CREATE') AS database_create
+           has_database_privilege(current_user, current_database(), 'CREATE') AS database_create,
+           has_database_privilege(current_user, 'glucoscope', 'CREATE') AS app_database_create
     FROM pg_roles r WHERE r.rolname = current_user
   `);
   const row = result.rows[0];
@@ -20,6 +21,12 @@ test("the test suite connects as a non-superuser app role with the required priv
   assert.equal(row.rolcreaterole, false);
   assert.equal(row.public_create, true);
   assert.equal(row.database_create, true);
+  assert.equal(row.app_database_create, true);
+});
+
+test("the app role owns both databases (set by the init scripts; no test changes this)", async () => {
+  const result = await client.query("SELECT datname, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname IN ('glucoscope', 'glucoscope_test') ORDER BY datname");
+  assert.deepEqual(result.rows.map((r) => `${r.datname}:${r.owner}`), ["glucoscope:glucoscope_app", "glucoscope_test:glucoscope_app"]);
 });
 
 test("public ownership in the test database is safe for the app role", async () => {
