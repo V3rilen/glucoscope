@@ -1,6 +1,6 @@
 # Contracts — Glucoscope
 
-> **Status: descriptive.** This file lists what exists in the code as of T-004 (branch `chore/test-harness`, base `main` @ `489b198`), with the database sections updated for T-009 (branch `feat/migration-runner`, 2026-12-02). The one forward-looking section is § 12, and it is labelled as such. Anything not confirmed by the code or by the owner is written `UNKNOWN — needs human confirmation`.
+> **Status: descriptive.** This file lists what exists in the code as of T-004 (branch `chore/test-harness`, base `main` @ `489b198`), with the database sections updated for T-009 (branch `feat/migration-runner`, 2026-12-02) and for schema v1, T-013 (branch `feat/schema-v1`, 2026-12-02). The one forward-looking section is § 12, and it is labelled as such. Anything not confirmed by the code or by the owner is written `UNKNOWN — needs human confirmation`.
 >
 > **How to use it.** Before you add, change or remove anything listed here, find its entry. If your change alters an entry, it is a **contract change** (`AGENTS.md` § 7 step 8): update this file in the same pull request, state the blast radius, and keep it backward-compatible or document a migration path. If you find a contract in the code that is not listed here, that is a gap. Surface it.
 >
@@ -138,7 +138,7 @@ Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/
 
 ## 6. Data contracts
 
-PostgreSQL is the only datastore, reached through `src/models/db.js` and operator CLIs in `database/`. The migrations folder currently contains only `.gitkeep`; `schema_migrations` is created at runtime by `ensureHistory()`. Application tables are T-013.
+PostgreSQL is the only datastore, reached through `src/models/db.js` and operator CLIs in `database/`. `database/migrations/` holds `0001_initial_schema.sql` (`roles`, `users`, `glucose_readings`, `event_types`, `events`, `site_settings`, plus the `set_updated_at()` and `is_valid_timezone()` functions) and `0002_session_table.sql` (`session`); `schema_migrations` is created at runtime by `ensureHistory()`. Every table, column, constraint and index is listed in `data-model.md` § 2, which is the inventory for them. `database/seed.sql` holds the default `roles`, the one `site_settings` row and the three starting `event_types`; it never writes `users` or `session`. The caregiver, comment and support tables are not built yet.
 
 Pool configuration sets `connectionString`, `connectionTimeoutMillis: 5000` and `allowExitOnIdle: true`; `max` remains 10 and no explicit SSL is configured. `withClient(fn)` destroys clients after errors, open transactions or advisory locks. `waitForDatabase()` retries transient failures and fails fast on permanent connection errors.
 
@@ -218,7 +218,7 @@ From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1
 
 ## 10. Absent today (recorded as fact so no one assumes otherwise)
 
-There is no authentication, no sessions, no app tables, no CSRF protection, no input validation, no rate limiting, no security headers beyond M2 and M7 (no CSP, no HSTS), no JSON body parser, no request logging, no graceful shutdown, and no deployment configuration in the repo. The migration runner, seed loaders, reset tooling and CI test database now exist; schema v1 is T-013. `express-session`, `bcrypt` and `connect-pg-simple` are **decided but not installed**.
+There is no authentication, no sessions (the `session` table exists but nothing uses it), no code that reads or writes the app tables, no CSRF protection, no input validation, no rate limiting, no security headers beyond M2 and M7 (no CSP, no HSTS), no JSON body parser, no request logging, no graceful shutdown, and no deployment configuration in the repo. The migration runner, seed loaders, reset tooling and CI test database now exist; schema v1 (T-013) exists. `express-session`, `bcrypt` and `connect-pg-simple` are **decided but not installed**.
 
 ## 11. Verification
 
