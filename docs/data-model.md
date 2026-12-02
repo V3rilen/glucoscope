@@ -1,6 +1,6 @@
 # Data Model — Glucoscope
 
-> **Status: descriptive.** There are no application tables yet. The migration runner (T-009) creates `schema_migrations` at runtime; schema v1 and real seed rows are T-013.
+> **Status: descriptive.** Schema v1 (T-013, 2026-12-02) created seven tables: `roles`, `users`, `glucose_readings`, `event_types`, `events`, `site_settings` (migration `0001`) and `session` (`0002`), plus `schema_migrations`, which the runner creates. No application code reads or writes them yet. The caregiver, comment and support tables are deferred (§ 4).
 
 ## 1. Datastore
 
@@ -33,9 +33,107 @@ The only table repository code creates today. It is not a migration file: `ensur
 - **Read by:** `db:migrate`, `db:seed` (refuses when it is missing or a file is pending), `db:reset`. Planned: `db:restore` (T-010) prints the version to redeploy; T-011's grants must **exclude writes to it** for `glucoscope_app`.
 - **Guarded by:** `test-db/migrate.test.js` (`bootstrap creates schema_migrations with the reviewed constraints`).
 
-Application tables are T-013.
+### Schema v1 tables (T-013)
 
-Session storage (`connect-pg-simple`'s `session` table) is planned but not installed.
+Created by `database/migrations/0001_initial_schema.sql` and `0002_session_table.sql`. The `glucoscope_app` role owns them until T-011; the migrations hold no `GRANT`, `OWNER TO` or role statements. Every `id` except `site_settings.id` and `session.sid` is `GENERATED ALWAYS AS IDENTITY`, so a fixture or restore that supplies explicit ids needs `OVERRIDING SYSTEM VALUE` (`pg_dump` output handles this itself). Table-level CHECKs are named (`users_target_both_or_neither`, `users_target_low_lt_high`, `site_settings_urgent_low_lt_target_low`, `site_settings_target_low_lt_high`, `site_settings_target_high_lt_urgent_high`) so error mapping can rely on the names. The `updated_at` triggers overwrite any hand-set value on every UPDATE. Guarded by `test-db/schema.test.js` (AC1–AC6) and `test-db/seed-real.test.js` (AC7–AC8).
+
+**Functions:** `set_updated_at()` (trigger: sets `updated_at = now()`); `is_valid_timezone(tz text)` (`STABLE`, true when PostgreSQL accepts `tz` in `AT TIME ZONE`; it accepts abbreviations such as `EST` because PostgreSQL does).
+
+#### `roles`
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `integer` | PK |
+| `name` | `text` | `NOT NULL UNIQUE` |
+- Not personal. Seeded: `admin`, `clinician`, `user`. Referenced by `users.role_id` (`RESTRICT`). Look up by name, never by id.
+
+#### `users`
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `integer` | PK |
+| `email` | `text` | `NOT NULL`, length 3–254 |
+| `password_hash` | `text` | `NOT NULL`, no default |
+| `display_name` | `text` | `NOT NULL`, length 1–100 |
+| `role_id` | `integer` | `NOT NULL`, no default, FK `roles(id)` `ON DELETE RESTRICT` |
+| `timezone` | `text` | `NOT NULL DEFAULT 'UTC'`, `CHECK (is_valid_timezone(timezone))` |
+| `units` | `text` | `NOT NULL DEFAULT 'mgdl'`, `IN ('mgdl','mmol')` |
+| `target_low`, `target_high` | `integer` | nullable; 40–300 and 40–400; both set or both NULL; `low < high`. Both NULL means use the site defaults. |
+| `is_active` | `boolean` | `NOT NULL DEFAULT true` |
+| `created_at`, `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()`; `updated_at` kept by trigger |
+- Indexes: unique on `lower(email)` (**consumer rule:** look accounts up with `WHERE lower(email) = lower($1)`); `users_role_id_idx (role_id)`.
+- **PII** (`email`, `display_name`, `timezone`) and a **credential** (`password_hash`). There is **no `upload_secret_hash`**: it is held back until the B4 threat model (`architecture.md` § 2) and will be added as a nullable column by its own migration.
+- No default role: registration must name one.
+
+#### `glucose_readings`
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `bigint` | PK |
+| `user_id` | `integer` | `NOT NULL`, FK `users(id)` `ON DELETE CASCADE` |
+| `reading_time` | `timestamptz` | `NOT NULL`: the instant the reading was taken, not the upload time |
+| `mgdl` | `integer` | `NOT NULL`, 20–600 |
+| `source` | `text` | `NOT NULL`, `IN ('cgm','manual')` |
+| `direction`, `device` | `text` | nullable |
+| `noise` | `integer` | nullable |
+| `notes` | `text` | nullable, length ≤ 500 |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` (upload time) |
+- Indexes: **partial unique** `glucose_readings_cgm_unique (user_id, reading_time) WHERE source = 'cgm'`; plain `glucose_readings_user_time_idx (user_id, reading_time DESC)` for range scans over every reading.
+- **Consumer rule for the xDrip upload:** `INSERT … ON CONFLICT (user_id, reading_time) WHERE source = 'cgm' DO NOTHING`. The `WHERE` must match the index predicate **as the literal `source = 'cgm'`**: a bound parameter (`source = $3`) fails with "no unique or exclusion constraint matching the ON CONFLICT specification". Manual readings are not restricted: two manual readings, or a manual and a CGM reading, may share an instant.
+- **Sensitive health data.** Admins never read it (`contracts.md` § 9 I8); the schema cannot enforce that, so authorization code must. Bucket by local day in queries with `AT TIME ZONE users.timezone`; never store local times. Keyset pagination must tie-break on `id` (`(reading_time, id)`), because manual readings can share an instant. `direction` (≤ 32 chars) and `device` (≤ 100) are bounded by CHECKs; `noise` has no range. The xDrip upload must validate all three at the boundary (they are phone-supplied).
+
+#### `event_types`
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `integer` | PK |
+| `name` | `text` | `NOT NULL`, length 1–50; unique on `lower(name)` (`event_types_name_lower_key`) |
+| `unit` | `text` | `NOT NULL`, length 1–20 |
+| `is_active` | `boolean` | `NOT NULL DEFAULT true` |
+- Not personal. Seeded: `Carbs` g, `Insulin` u, `Exercise` min. Referenced by `events.event_type_id` (`RESTRICT`), so a type that events use cannot be deleted; deactivate it instead.
+
+#### `events`
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | `bigint` | PK |
+| `user_id` | `integer` | `NOT NULL`, FK `users(id)` `ON DELETE CASCADE` |
+| `event_type_id` | `integer` | `NOT NULL`, FK `event_types(id)` `ON DELETE RESTRICT` |
+| `event_time` | `timestamptz` | `NOT NULL` |
+| `amount` | `numeric(7,2)` | `NOT NULL`, `> 0`; no upper bound in the schema (per-type limits belong in app code) |
+| `notes` | `text` | nullable, length ≤ 500 |
+| `created_at`, `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()`; `updated_at` kept by trigger |
+- Indexes: `events_user_time_idx (user_id, event_time DESC)`; `events_event_type_id_idx (event_type_id)`.
+- **Sensitive health data** (same rule as `glucose_readings`).
+
+#### `site_settings`
+One row, `id = 1` (`CHECK (id = 1)`).
+| Column | Type | Default / constraints |
+|---|---|---|
+| `id` | `integer` | PK, `DEFAULT 1`, `CHECK (id = 1)` |
+| `default_units` | `text` | `'mgdl'`, `IN ('mgdl','mmol')` |
+| `default_target_low` | `integer` | 70, 40–300 |
+| `default_target_high` | `integer` | 180, 40–400 |
+| `urgent_low` | `integer` | 54, 20–300 |
+| `urgent_high` | `integer` | 250, 40–600 |
+| `registration_open` | `boolean` | `true` |
+| `updated_at` | `timestamptz` | `now()`; kept by trigger |
+- Ordered: `urgent_low < default_target_low < default_target_high < urgent_high`. Not personal.
+- `CHECK (id = 1)` stops a second row, **not a delete**. Without the row, the defaults that `users.target_* IS NULL` points to are missing until the next `db:seed`. App code must treat a missing row as an error, not as empty defaults.
+- A user's personal range is **not** checked against these urgent thresholds (a CHECK cannot reference another table): the settings and profile validators must.
+
+#### `session` (connect-pg-simple)
+| Column | Type | Constraints |
+|---|---|---|
+| `sid` | `varchar` | `NOT NULL COLLATE "default"`, PK |
+| `sess` | `json` | `NOT NULL` |
+| `expire` | `timestamp(6)` | `NOT NULL`; index `IDX_session_expire` |
+- **Credential store:** `sid` is a bearer credential. `expire` is `timestamp without time zone`, the one exception to the `timestamptz` rule (ADR 0002 § 9, mandated by the library).
+- `session` has **no foreign key to `users`**: deleting or deactivating a user does not end their sessions. Auth must check `users.is_active` on every request, or purge sessions by user. `expire` is converted by the library using the connection's time zone, so auth should pin session connections to UTC and test it.
+- **UNVERIFIED:** the DDL follows the wip schema, because `connect-pg-simple` is not installed. The auth task must compare it with the library's `table.sql` and fix any difference with a **new** migration (never edit `0002`), and keep `createTableIfMissing` off.
+
+#### Foreign keys, deletes and seed
+- `ON DELETE`: `users.role_id` RESTRICT; `events.event_type_id` RESTRICT; `events.user_id` and `glucose_readings.user_id` CASCADE (deleting an account removes its health data; backups keep it until rotated, § 5). Every foreign key column leads an index.
+- **Seed** (`database/seed.sql`): roles and `site_settings` by `ON CONFLICT DO NOTHING`; `event_types` only while the table is empty. **Edge:** if an admin deletes every event type, the next `db:seed` recreates the three defaults. The planned admin UI should deactivate rather than delete; that is an assumption for the admin-content task, not a control today.
+- `lock_timeout` is not set in the migrations: no live traffic yet. Revisit in T-006.
+- `is_valid_timezone` is `STABLE`. A `pg_restore` onto a server whose time zone database has dropped a zone name would fail that CHECK (T-010 note).
+
+The library `connect-pg-simple` is decided but not installed; its table exists (above).
 
 ## 3. Query access rules (in code today)
 
@@ -45,23 +143,23 @@ Session storage (`connect-pg-simple`'s `session` table) is planned but not insta
 - `checkConnection()` is the one function that swallows errors: it returns `false` and logs only a label and the error code. The global error handler still logs full errors and is T-011 scope.
 - The operator CLIs (`database/*.js`) do not use `query`; each checks out one client through `withClient` so its lock, transaction and guards all run on the same session (`contracts.md` § 5).
 
-## 4. Planned data rules (owner decisions, not yet in code)
+## 4. Data rules (owner decisions; the schema enforces the first four, the rest are for app code)
 
 From `PROJECT_PLAN.md` § 9 ("decided"):
 - Glucose is stored as **integer mg/dL**. Units are converted only for display.
 - Times are stored as **`TIMESTAMPTZ`** and rendered in the user's time zone.
-- Index on `(user_id, reading_time)`. Expected volume is about 288 CGM readings per user per day.
-- Duplicate xDrip+ uploads are dropped with a unique `(user_id, reading_time)` constraint for CGM readings plus `ON CONFLICT DO NOTHING` (§ 7).
+- Indexes on `(user_id, reading_time)` exist (§ 2). Expected volume is about 288 CGM readings per user per day.
+- Duplicate xDrip+ uploads are dropped by the partial unique index plus `ON CONFLICT (user_id, reading_time) WHERE source = 'cgm' DO NOTHING` (§ 2; `PROJECT_PLAN.md` § 7).
 - Manual readings use `source = 'manual'` and can be edited. CGM data is read-only (§ 6).
-- Deleting an account removes its health data through `CASCADE` (§ 3).
+- Deleting an account removes its health data through `CASCADE` (§ 2; `PROJECT_PLAN.md` § 3).
 
-The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PROJECT_PLAN.md` § 10](../PROJECT_PLAN.md), which the owner marks **proposed**. It is not a contract. When a table is created, it moves into § 2 of this file, along with its columns, types, indexes, foreign keys, PII classification and consumers.
+The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PROJECT_PLAN.md` § 10](../PROJECT_PLAN.md), which the owner marks **proposed**. It is not a contract. **Deferred tables** (not built; each is added by an expand-only migration with the feature that reads it, owner decision 2026-12-02, T-013): `care_links`, `care_link_history`, `day_comments`, `support_tickets`, `ticket_messages`. The reviewed fixes held for them: indexes on `care_link_history.changed_by`, `day_comments.author_id`, `support_tickets.assigned_to`, `ticket_messages.author_id`; a partial unique index so a revoked caregiver can be re-invited; `from_status`/`to_status` CHECKs. `articles` has no table yet. When a table is created, it moves into § 2 of this file, along with its columns, types, indexes, foreign keys, PII classification and consumers.
 
 ## 5. PII and health-data classification
 
-- **No columns exist, so no PII is stored yet.**
-- Planned glucose readings, manual entries and day comments are **health data**, classified **sensitive** (see `architecture.md` § 2, owned by the Architect). Planned rule: admins never read them (`PROJECT_PLAN.md` § 3).
-- Planned account data (email, password hash, upload-secret hash) is PII or credentials.
+- **The schema holds no personal data yet** (only the seeded roles, event types and settings). The columns below are classified now; no application code writes them. Classes: `users.email`, `display_name`, `timezone` = PII; `users.password_hash` and `session.sid`/`sess` = credentials; `glucose_readings` and `events` = sensitive health data; `roles`, `event_types`, `site_settings` = not personal. Test rows must be synthetic: PostgreSQL error text repeats values (§ 5, I9).
+- Glucose readings and manual events (tables exist) and planned day comments are **health data**, classified **sensitive** (see `architecture.md` § 2, owned by the Architect). Planned rule: admins never read them (`PROJECT_PLAN.md` § 3).
+- Account data (email, display name, password hash) is PII or credentials; the upload-secret hash is planned (B4).
 - **Backup files** (ADR 0002 § 6, planned and built in T-010) hold every table, so they hold all PII, credentials and health data. They are classified **sensitive** and stored as follows:
   - **Location:** `BACKUP_DIR`, outside the repo and not under `/tmp`. The directory has mode 700.
   - **Files:** mode 600, never logged.
@@ -112,17 +210,19 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
 
 | Piece | Task | Blocks |
 |---|---|---|
-| Schema v1 tables and real seed rows | T-013 | application routes |
+| Schema v1 tables and real seed rows | T-013 (**built**, 7 tables; five deferred, § 4) | application routes |
 | Backup before migrating, `db:restore` | T-010 | T-006 (any production deploy) |
 | Owner/app role split, logging invariant I9 | T-011 | T-006, and any upload of real glucose data |
 
 ### Planned exception
-`connect-pg-simple`'s `session` table uses `timestamp(6)` without a time zone. This exception is required by the library, and it will be recorded in § 2 when the table lands (ADR 0002 § 9).
+`connect-pg-simple`'s `session` table uses `timestamp(6)` without a time zone. This exception is required by the library and is recorded in § 2 under `session` (ADR 0002 § 9).
 
 ## 7. Verification
 
+**T-013 (2026-12-02):** § 2 was written from `database/migrations/0001_initial_schema.sql`, `0002_session_table.sql` and `database/seed.sql`, and checked by `test-db/schema.test.js` (exact table list, constraint and `ON DELETE` rules read from the catalogs, FK indexes, `timestamptz`, no secret-named columns) and `test-db/seed-real.test.js` (exact seed rows, idempotence, the delete-all edge). The `session` DDL is **not** verified against `connect-pg-simple` (not installed). `npm run test:db` passed against the `glucoscope_test` database on `postgres:17.11`.
+
 Checked against the current repository on 2026-12-02 (T-009):
-- `database/` contains the migration runner, seed/reset CLIs, init scripts and `migrations/.gitkeep`; no application migration has landed yet. `seed.sql` and `seed-test.sql` are header comments only (owner call 1; rows are T-013).
+- *(Historical, T-009; superseded by the T-013 paragraph above.)* `database/` contains the migration runner, seed/reset CLIs, init scripts and `migrations/.gitkeep`; no application migration has landed yet. `seed.sql` and `seed-test.sql` are header comments only (owner call 1; rows are T-013).
 - `schema_migrations` DDL was reconciled with `database/lib/migrator.js` and asserted against `pg_constraint` by `test-db/migrate.test.js`.
 - Pool settings were reconciled with `src/models/db.js`; PostgreSQL 17.11 is pinned in compose and CI.
 - `npm run test:db` passed against a fresh `postgres:17.11` built from `database/docker-init/`.
