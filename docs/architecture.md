@@ -14,16 +14,18 @@ Glucoscope is a self-hosted, server-rendered web app for viewing blood glucose d
 
 | Component | Path | Responsibility |
 |---|---|---|
-| Entry point | `server.js` | Reads `PORT`, calls `app.listen` |
+| Entry point | `server.js` | Awaits `waitForDatabase()`, then reads `PORT` and calls `app.listen`. On a startup failure it prints the cause and a `Next:` step and exits 1 without listening. |
 | App setup | `src/app.js` | View engine, global middleware, route mount, error handlers. Exported without `listen` so tests can import it. |
 | Routes | `src/routes/index.js` | Maps URLs to controllers. No logic. |
 | Controllers | `src/controllers/homeController.js` | Handle requests, call models, render views |
-| Models | `src/models/db.js` | PostgreSQL pool, `query`, `checkConnection` |
+| Models | `src/models/db.js` | PostgreSQL pool, `query`, `checkConnection`, `withClient`, `waitForDatabase`, `DatabaseStartupError` (`contracts.md` § 5) |
 | Middleware | `src/middleware/errorHandler.js` | 404 handler and the global error handler |
 | Views | `src/views/layouts`, `src/views/pages`, `src/views/partials` | LiquidJS templates. All HTML is rendered on the server. |
 | Static assets | `public/` | Served at the site root. Today only `css/styles.css`. |
+| Operator CLIs (separate processes) | `database/migrate.js`, `database/seed.js`, `database/reset.js`, `database/lib/` | `db:migrate`, `db:seed`, `db:reset`: run by hand, never by the app (`contracts.md` § 5). SQL lives in `database/migrations/`, `database/seed.sql`, `database/seed-test.sql`. |
+| Database setup | `docker-compose.yml`, `database/docker-init/` | Dev PostgreSQL 17.11; creates `glucoscope_app` and `glucoscope_test` on a new volume |
 
-This is the MVC layout the owner chose (`PROJECT_PLAN.md` § 9, § 13 "Folder structure"). **Planned** directories that don't exist yet: `src/utils/` and `database/`.
+This is the MVC layout the owner chose (`PROJECT_PLAN.md` § 9, § 13 "Folder structure"). **Planned** directory that does not exist yet: `src/utils/`.
 
 ### Request flow
 
@@ -41,9 +43,10 @@ A request passes through the middleware chain in `contracts.md` § 2. Static fil
 - **Health data** (glucose readings, manual entries, day comments; **planned**, none stored yet) is **sensitive**. The owner's rule is that admins never see it (`PROJECT_PLAN.md` § 3; `contracts.md` § 9 I8).
 - **Personal account data** (**planned**): email, display name, time zone (`PROJECT_PLAN.md` § 10). This is PII.
 - **Credentials:** `DATABASE_URL` / `PGPASSWORD` today; password hashes and per-user upload secrets are planned.
-- **Logs may contain sensitive data.** The error handler and the pool error listener log **full error objects** (`errorHandler.js:18`, `db.js:7`). Once tables exist, PostgreSQL error details can include row values, which could be health data. **Decided (T-005, [ADR 0002](./decisions/0002-database-migrations.md) § 10):** a database error may be logged only as its `code`, `constraint`, `table`, `column`, `routine` and a query or request label. Its `message`, `detail`, `hint`, `where`, `position`, `stack` and the error object itself are never logged. This is planned invariant I9 (`contracts.md` § 9), built and made binding in **T-011**. Until then the gap is open. No real glucose data may be uploaded before T-011 lands, so the week-2 xDrip phone test uses synthetic readings (owner's decision, 2026-11-20). Where logs go and how long they are kept: T-006.
+- **Logs may contain sensitive data.** The global error handler still logs full error objects (`errorHandler.js:18`) and remains T-011 scope. Every other database path logs only a label and the error code (`contracts.md` § 9 I9): the migration, seed and reset CLIs, `withClient`, startup, and (owner-approved 2026-12-02) the pool listener and `checkConnection`. No real glucose data may be uploaded before T-011 lands, so the week-2 xDrip phone test uses synthetic readings (owner's decision, 2026-11-20). Where logs go and how long they are kept: T-006.
 - **Backup files (planned, T-010) are a sensitive store.** They are full `pg_dump`s, so they hold every user's PII, credentials and health data. They are kept in `BACKUP_DIR`, outside the repo and not under `/tmp`, with the directory at mode 700 and each file at mode 600. The newest 5 are kept, and their contents are never logged. A deleted account stays in backups until those 5 rotate past it. See ADR 0002 § 6. Where `BACKUP_DIR` lives on the server, and how it is protected off the machine: T-006.
-- **Database roles (decided, built in T-011):** `glucoscope_owner` owns the schema and is used only by the `db:*` scripts, through `MIGRATION_DATABASE_URL`, which sits in a separate env file the app never loads. The app connects as `glucoscope_app`, which can only read and write rows, so an SQL injection cannot `DROP` or `ALTER` tables. Today no role exists in the repo on `main`.
+- **Database roles (decided, built in T-011):** `glucoscope_owner` owns the schema and is used only by the `db:*` scripts, through `MIGRATION_DATABASE_URL`, which sits in a separate env file the app never loads. The app connects as `glucoscope_app`, which can only read and write rows, so an SQL injection cannot `DROP` or `ALTER` tables. **Today (T-009):** the dev and CI setups create one role, `glucoscope_app` (`database/docker-init/01-create-app-user.sh`: `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`), which **owns** the `glucoscope` and `glucoscope_test` databases and their `public` schemas, because `db:reset` must drop and recreate `public`. So today the app role can `DROP` tables; the split is T-011.
+- **`schema_migrations`** holds file names, checksums and timestamps only: no PII (`data-model.md` § 2).
 - **Cloudflare decrypts traffic at its edge**, so health data passes through a third party in readable form. The owner has accepted this, and it is to be disclosed in the README (`PROJECT_PLAN.md` § 8).
 
 ### Boundaries
@@ -53,6 +56,9 @@ A request passes through the middleware chain in `contracts.md` § 2. Static fil
 | B1 | Browser → Cloudflare | HTTPS terminated at Cloudflare (owner decision, `PROJECT_PLAN.md` § 8). Cloudflare configuration is outside the repo. |
 | B2 | Cloudflare → origin (Express) | `UNKNOWN — needs human confirmation` (T-006): Tunnel (`cloudflared`, recommended in the plan) or proxied DNS with port forwarding; SSL mode (plan: Full (strict), never Flexible); whether the origin accepts **only** Cloudflare traffic. The app trusts one proxy hop in production (`trust proxy = 1`). |
 | B3 | Express → PostgreSQL | TCP using `DATABASE_URL`. No SSL is configured in code; `PGSSLMODE` decides it if set (`contracts.md` § 7.2). The plan says PostgreSQL listens on localhost only, using a non-superuser app role (`PROJECT_PLAN.md` § 8). **Whether that is true on the server is `UNKNOWN` (T-006).** Plaintext DB traffic is acceptable only if PostgreSQL is loopback-only. |
+| B5 | Operator CLIs (`db:migrate`, `db:seed`, `db:reset`) → PostgreSQL | Run by hand from a shell that holds `DATABASE_URL` (today the app role; `MIGRATION_DATABASE_URL` and the owner role are T-011). `db:reset` is **destructive**. Its guards are name-based: `NODE_ENV` must be `development` or `test`, `--yes` must be given, and the database must be `glucoscope` or `glucoscope_test` by URL and by `current_database()` on the working client (`contracts.md` § 5). |
+| B6 | Developer machine → dev PostgreSQL (`docker-compose.yml`) | Published on `127.0.0.1:5432` only. Holds dev and fixture data only, never real health data. `glucoscope_test` lives in the same server. `.env` holds the `postgres` superuser password (`POSTGRES_PASSWORD`) next to `DATABASE_URL`. |
+| B7 | CI runner → PostgreSQL service | A short-lived `postgres:17.11` container, digest-pinned, per CI run. Its passwords are committed throwaway values (`ci-throwaway-not-a-secret`, `ci-app-throwaway-not-a-secret`); no repository secret is used and the job has `contents: read` only. `test:db` runs as `glucoscope_app`, never as the superuser. |
 | B4 (planned) | xDrip+ → `/api/v1/entries` | Machine-to-machine JSON, authenticated by the SHA-1 `api-secret` header (`PROJECT_PLAN.md` § 7). **Needs its own threat model before it is built.** Known issue to resolve then: xDrip+ sends the SHA-1 of the secret, and the plan stores `upload_secret_hash` (§ 10). If the stored value is that same SHA-1, **it works as a password**: anyone who can read the database can upload as that user. The fix is chosen in that threat model. |
 
 ### Threats per boundary (STRIDE, short form)
@@ -66,7 +72,14 @@ A request passes through the middleware chain in `contracts.md` § 2. Static fil
 | B1 | Denial of service | Cloudflare in front (owner decision); urlencoded body limit 100 kb | No rate limiting (planned, `PROJECT_PLAN.md` § 8). `/health` runs a DB query per call and is public. |
 | B2 | Spoofing (bypassing Cloudflare to reach the origin directly) | — | `UNKNOWN` (T-006). If the origin is reachable directly, `trust proxy` lets a client forge `X-Forwarded-*`. |
 | B2 | Information disclosure | — | Origin TLS / SSL mode `UNKNOWN` (T-006) |
-| B3 | Information disclosure / tampering | Parameterized-query rule (`db.js:10`) | DB TLS off unless `PGSSLMODE` is set. Loopback-only and role privileges `UNKNOWN` (T-006). |
+| B3 | Information disclosure / tampering | Parameterized-query rule (`db.js:23`) | DB TLS off unless `PGSSLMODE` is set. Loopback-only and role privileges `UNKNOWN` (T-006). |
+| B5 | Tampering / denial of service (data loss): `db:reset --yes` run against production | `NODE_ENV` and `--yes`, checked before connecting; the database-name allowlist, checked by URL and by `current_database()` on the client that does the work | **Known limit (ADR-settled, handed to T-006):** production will likely also be named `glucoscope`, and `--env-file-if-exists` never overrides the shell, so `NODE_ENV=development npm run db:reset -- --yes` on the production host passes every guard. T-006 must use a different production database name or add a row-count guard once `users` exists. |
+| B5 | Tampering: two `db:*` runs at once | One session-level advisory lock, key `739184203`, taken by every CLI (`contracts.md` § 5) | T-010's `db:restore` must take the same key. |
+| B5 | Information disclosure (logs) | CLIs print only file names, counts, codes and labels (I9) | — |
+| B5 | Tampering: a migration that is not what was reviewed | SHA-256 checksum per applied file; renamed, missing and out-of-order files refused; `-- migrate:destructive` needs `--confirm-destructive` | No backup before migrating until T-010 (acceptable: no production data before T-006). |
+| B6 | Elevation: the dev app process holds the superuser password | Loopback-only port; dev and fixture data only | **Known dev limit:** `npm start` loads `.env`, which holds `POSTGRES_PASSWORD`. T-006 must not do this in production (the app env must hold only the app role's URL). |
+| B6, B5 | Tampering: `test:db` run against the dev database | `test:db` runs four guards (parsed name `glucoscope_test`, `TEST_DATABASE_URL` differs from `DATABASE_URL`, `NODE_ENV` not `production`, `current_database()` is `glucoscope_test`) before any `DROP` and before spawning any CLI; CLI fixtures live in a temporary folder (`GLUCOSCOPE_DB_FIXTURE_DIR`, honoured only when `NODE_ENV=test`) | — |
+| B7 | Information disclosure (credential leak) | Only committed throwaway passwords; values pass through `env:`, never `${{ }}` inside `run:` and never on the host argv | Inside the container, `01-create-app-user.sh` passes the app password on psql's argv (visible to `ps` there); accepted for throwaway and dev credentials. |
 | All | Repudiation | — | No request or audit logging. Only ≥500 errors and pool errors go to stderr. |
 
 ### Identity and secrets
@@ -80,16 +93,20 @@ See `contracts.md` § 10: no auth, sessions, CSRF protection, validation, rate l
 
 | Failure | Behaviour | Evidence |
 |---|---|---|
-| DB refuses connections | Pages that don't query the DB still work. `/health` → 503 `{"status":"unavailable"}`, and `err.message` is logged. | `homeController.js:7-10`, `db.js:15-23` |
-| DB host unreachable (packets dropped) | With no `connectionTimeoutMillis`, `/health` waits for the operating system's TCP connect timeout (OS-dependent, on the order of minutes on Linux) before returning 503. Cloudflare may time out first. Requests beyond the pool's 10 connections queue with no limit. `PGCONNECT_TIMEOUT` has no effect. Fix: T-009 carries the reviewed `connectionTimeoutMillis` fix from the owner's database work (`tasks/T-005.md`, follow-up tasks). | `db.js:3`; `node_modules/pg/lib/client.js:116`; `contracts.md` § 1 R2 |
+| DB refuses connections | Pages that don't query the DB still work once the app is running. `/health` → 503 `{"status":"unavailable"}`. At startup, `waitForDatabase()` retries and the server does not listen until it succeeds. | `homeController.js`, `src/models/db.js`, `server.js` |
+| DB host unreachable, or accepts TCP and never replies | `connectionTimeoutMillis: 5000` bounds each connection and pool-queue wait, so a running app answers `/health` with 503 within about 5 seconds (the hang recorded in T-006 is fixed). At startup, permanent errors exit 1 at once; others retry up to 10 attempts with 2-second delays, up to approximately 68 seconds, then exit 1. | `src/models/db.js`; `server.js`; `contracts.md` § 1 R2; `test-db/healthTimeout.test.js`, `test-db/server.test.js` |
+| All pool clients busy | A further `query()` waits at most 5 seconds, then rejects (500 through the error handler); `/health` returns 503 | `src/models/db.js`; `contracts.md` § 1 R2 |
+| A migration fails | Default file: its transaction is rolled back, nothing is recorded, the CLI prints the file name, the code and a `Next:` line, and exits 1. A `-- migrate:no-transaction` file may leave changes behind (an invalid index is refused by the next run until it is dropped). | `database/lib/migrator.js`; `data-model.md` § 6 |
+| `db:reset` fails | With no no-transaction migration pending, the whole reset is one transaction and the database is left exactly as it was. Otherwise the drop and create were committed first and the database is left part-built; rerun the reset. | `database/reset.js`; `test-db/cli.test.js` |
+| Another `db:*` run holds the lock | The second run prints "Waiting for another db:* run to finish..." and blocks until the first finishes | `database/lib/lock.js` |
 | The error page itself fails to render | Express's built-in final handler responds, with a stack trace unless `NODE_ENV=production` | Express 5 default behaviour; `contracts.md` § 3.3 |
-| Idle pool client errors (for example a DB restart) | Logged, and the process keeps running | `db.js:5-8` |
+| Idle pool client errors (for example a DB restart) | Logged as a safe label and SQLSTATE code, and the process keeps running | `src/models/db.js` |
 | Uncaught error in a handler | Express 5 forwards sync throws and rejected promises to `errorHandler` → HTML error page (500), full error logged | `errorHandler.js` |
-| `listen` fails (port in use) | Throws, and the process exits | `server.js:5-6` |
+| `listen` fails (port in use) | Throws, and the process exits | `server.js:8-9` |
 | Process crash or reboot | Planned: a system service or PM2 restarts it (`PROJECT_PLAN.md` § 8). **What is installed is `UNKNOWN` (T-006).** | — |
 | Shutdown | No graceful shutdown hook. The pool is never ended. | `server.js` |
 
-Logging is `console.log` / `console.error` to stdout and stderr only (`server.js:7`, `db.js:7,20`, `errorHandler.js:18`). Full error objects are logged for ≥500 errors and for pool errors. Where logs go on the server is `UNKNOWN` (T-006).
+Logging is `console.log` / `console.error` to stdout and stderr only. The pool listener and `checkConnection()` log a safe label and SQLSTATE code; only the global `errorHandler` still logs full error objects, remaining T-011 scope. Where logs go on the server is `UNKNOWN` (T-006).
 
 ## 4. Cost shape
 
@@ -116,10 +133,10 @@ Logging is `console.log` / `console.error` to stdout and stderr only (`server.js
 | Test runner | built-in `node:test` | in code (T-004, `npm test`) | No extra dependency |
 
 ### 5.2 Dependency inventory (from `package-lock.json`)
-- **Direct runtime dependencies:** `express` 5.3.0 (MIT), `liquidjs` 10.30.1 (MIT), `pg` 8.23.1 (MIT). No dev dependencies.
+- **Direct runtime dependencies:** `express` 5.3.0 (MIT), `liquidjs` 10.30.1 (MIT), `pg` 8.23.1 (MIT). **Development dependency:** `pg-connection-string` 2.14.1 (MIT; same maintainers as `pg`), used by the database guards (owner call 4, T-009). `db:seed` and `db:reset` import it on the server too; an install without dev dependencies still has it, because `pg` 8.23.1 depends on the same range. Bump it only together with `pg`.
 - **Full tree:** 81 packages. Licenses: 74 MIT, 6 ISC, 1 BSD-3-Clause. All are permissive.
 - **Load-bearing (expensive to replace):** Express (every route and middleware), LiquidJS (every template), and PostgreSQL / `pg` (all planned data, SQL-specific features).
-- **Vulnerability scanning:** none. CI runs no `npm audit` or dependency scan. Version ranges in `package.json` are caret (`^`), and the lockfile pins exact versions.
+- **Vulnerability scanning:** `npm audit --audit-level=high` passed with zero vulnerabilities during the T-009 build. Version ranges in `package.json` are caret (`^`), and the lockfile pins exact versions.
 
 ## 6. Testing
 
@@ -129,7 +146,7 @@ Logging is `console.log` / `console.error` to stdout and stderr only (`server.js
 |---|---|---|---|
 | Unit | `node:test` + `node:assert` | `npm test` | `src/models/db.js` exports (`test/db.test.js`); the error handler called directly (`test/errorHandler.test.js`) |
 | Integration (HTTP) | `node:test` + `node:http` against the real app on `127.0.0.1`, random port | `npm test` | Every route and middleware contract in `contracts.md` §§ 1–4 (`test/app.test.js`, `test/app.production.test.js`); error handling through a test-only app built around the exported middleware (`test/errorHandler.test.js`) |
-| DB integration | `node:test` against a disposable PostgreSQL | **Decided, not built** (ADR 0002 § 7, built in T-009): `npm run test:db` runs the files in `test-db/`, which is outside the `npm test` glob. Files run one at a time (`--test-concurrency=1`), without the tripwire, as a non-superuser, against `glucoscope_test`. Four guards run before any `DROP`. In CI, the step runs in the required `scripts` job against a digest-pinned `postgres:17.x` service. | Migrations, seeds, models and queries |
+| DB integration | `node:test` against PostgreSQL | `npm run test:db` runs `test-db/` outside the `npm test` glob, one file at a time and without the tripwire, against `glucoscope_test`. The four test-database guards run before any `DROP` and before any CLI is spawned (`test-db/helpers/testDb.js`); spawned CLIs get an explicit env allowlist and fixtures in a temporary folder. Covers: the runner (validation, rollback, transaction escapes, no-transaction files, invalid indexes, destructive files, the lock), the spawned `db:migrate` / `db:seed` / `db:reset` (exit codes, refusals, atomic reset, I9 sentinels), the seed loader patterns, role and ownership, `withClient` (by backend process ID), startup (`server.js`, `waitForDatabase`) and the `/health` timeout on a silent host. CI runs it in the `scripts` job against a digest-pinned PostgreSQL 17.11 service. | Migrations, seeds, models and queries |
 | End-to-end | — | not planned yet | — |
 
 Each **Guarded by** entry in `contracts.md` names the test file that covers it.
@@ -142,14 +159,14 @@ Each **Guarded by** entry in `contracts.md` names the test file that covers it.
   - **Tripwire:** `test/setup.js`, preloaded into every test process, replaces `pg.Client.prototype.connect`, through which every real connection path goes. A global `afterEach` **fails** any test that reached it, even when app code swallows the error (as `checkConnection` does). `test/db.test.js` proves it counts a hit, and `test/tripwire.test.js` runs a deliberately bad test file (`test/fixtures/tripwire-hit.js`) in a child process and proves the hit **fails** it, on whatever Node version runs the suite. Limit: a hit from work that outlives its test is counted against the next test, so tests await every query.
 - **HTTP:** `test/helpers/server.js` starts an app on a loopback port and sends raw requests with `node:http`, not `fetch`, because `fetch` percent-encodes `<` and would hide escaping bugs. It ignores a socket reset that arrives after a response (the 413 case), and closes all connections when the file ends.
 - **Errors that no production route raises** (thrown, rejected, out-of-range `err.status`) are tested in a test-only app that borrows the real app's views and Liquid engine (`app.engines['.liquid']`; a test fails loudly if Express stops storing it there). Production routes are not changed to make errors testable.
-- **Not guarded by a test**, and why (`contracts.md`): `PORT` (only `server.js` reads it; no test starts `server.js`), `DATABASE_URL` (tests never connect; DB tests come with T-009), the production template cache (not observable), the unreachable-database hang (T-009), and the CSS class coupling and the "Not present" middleware list (review only).
+- **Not guarded by a test**, and why (`contracts.md`): the `3000` default for `PORT` (`test-db/server.test.js` always passes a free port), the production template cache (not observable), the CSS class coupling and the "Not present" middleware list (review only), the rule that a `-- migrate:no-transaction` file holds one statement (PostgreSQL rejects only multi-statement `CREATE INDEX CONCURRENTLY`; the rest is Data Engineer review), and the rule that default migration files contain no transaction-control statements (the runner refuses a file that ends its transaction; review keeps them out), the pool's idle-client listener and the lock-cleanup log line (I9, review only: the pool is not exported, and the cleanup failure cannot be provoked from outside), plus a `db:reset` that fails after its no-transaction commit point (documented, `data-model.md` § 6).
 
 **Flake policy:** a flaky test is a bug. Fix it or delete it. Never retry until green.
 
 ### Regression-safety check (`AGENTS.md` § 7 step 8), as it applies here
 1. List every `contracts.md` entry your diff touches (routes, middleware order, env vars, exports, templates, invariants).
 2. For each, find its **Guarded by** test file. If your change alters the contract, change the test in the same PR; if the entry has no test, add one or say in the review why none is possible.
-3. Run `npm test` and the gate suites (`sh scripts/test/run-all.sh`).
+3. Run `npm test`, `npm run test:db` (needs `TEST_DATABASE_URL`; `README.md`) and the gate suites (`sh scripts/test/run-all.sh`).
 4. Update `contracts.md` in the same PR, and record the regression-safety line in the task's `## Review`.
 
 ## 7. Deployment
@@ -168,7 +185,7 @@ No staging environment exists. Other differences (host, DB, Cloudflare) are outs
 
 ### Continuous Integration (as it is)
 `.github/workflows/checks.yml`, which runs on every PR and on pushes to `main`/`master`:
-- **`scripts` job:** shellcheck (pinned and checksummed) over the hooks and scripts, then `sh scripts/test/run-all.sh`.
+- **`scripts` job:** shellcheck (pinned and checksummed) over the hooks, scripts and database init scripts, then `sh scripts/test/run-all.sh`. It has a PostgreSQL 17.11 service, digest-pinned, published on `127.0.0.1:5432` with a TCP healthcheck. After `npm test`, a step runs the repository's own `database/docker-init/*.sh` in the service container (creating `glucoscope_app` and `glucoscope_test`), then `npm run test:db` runs with `NODE_ENV=test` as `glucoscope_app`. `scripts/test/test-ci-wiring.sh` checks, each with failing fixtures: that the `scripts` job's `test:db` step sets `NODE_ENV: test` and a `TEST_DATABASE_URL` that names `glucoscope_test` and not the `postgres` user; that both init scripts run; that every service image is `postgres:17.N@sha256:<digest>` with the same tag as `docker-compose.yml`; and the TCP healthcheck. It also checks that `package.json`'s `test:db` script is the reviewed command and that `test-db/` holds at least 10 test files, because `node --test` exits 0 when its glob matches nothing. These catch drift, not a deliberate removal (see Limit).
 - **`procedure` job:** `scripts/ci-checks.sh` / `scripts/ci-pr-checks.sh`. These check for placeholders, secrets, task IDs and the `/docs` consensus trailer.
 - **App tests (T-004)** run in the `scripts` job, after the gate suites: `actions/setup-node` pinned by commit SHA (v7.1.0), Node **22.9.0** (the `engines` floor), its package cache **off** (a cache shared between PR and `main` runs could be poisoned), then `npm ci --ignore-scripts` and `npm test`. They sit in that job on purpose: its check is required, and a new job or a matrix would not be (a matrix renames the check). Which Node version production runs is T-006. The CI pin and the `engines` floor move together: a Node upgrade bumps both. setup-node downloads the Node binary **without a pinned checksum** (unlike shellcheck); the action itself is pinned by SHA.
 - **Branch protection (confirmed 2026-11-18).** The ruleset `protection-main` is active on the default branch. Read through the GitHub API (`repos/V3rilen/glucoscope/rulesets`) after the owner set it up. It:
@@ -176,7 +193,7 @@ No staging environment exists. Other differences (host, DB, Cloudflare) are outs
   - requires a pull request (0 approvals, since the owner is the only reviewer)
   - blocks force-pushes and branch deletion
   - has an empty bypass list
-- **Limit:** a PR runs its **own** `checks.yml`, so a PR could remove the `npm test` step and still pass. The gate scripts are protected (`ci-pr-checks.sh` runs the target branch's copy); this step is not. Today's controls are that a `.github/` change is Risky tier and named in the PR summary (`AGENTS.md` § 8), and the owner's review. That review is a self-review in practice (the owner merges their own PRs with 0 required approvals). A mechanical check is [T-008](../tasks/T-008.md).
+- **Limit:** a PR runs its **own** `checks.yml`, so a PR could remove the `npm test` or `npm run test:db` step and still pass. The gate scripts are protected (`ci-pr-checks.sh` runs the target branch's copy); these steps are not. Today's controls are that a `.github/` change is Risky tier and named in the PR summary (`AGENTS.md` § 8), and the owner's review. That review is a self-review in practice (the owner merges their own PRs with 0 required approvals). A mechanical check was [T-008](../tasks/T-008.md), cancelled (won't fix, owner, 2026-11-21).
 
 ### Release and rollback
 - **How a release reaches production, the process manager, the `cloudflared` setup, where logs go, DB backups (`pg_dump` off-machine, test-restored; planned in `PROJECT_PLAN.md` § 8), and rollback:** all `UNKNOWN — needs human confirmation`, tracked in **[T-006](../tasks/T-006.md)**.
@@ -190,7 +207,7 @@ No staging environment exists. Other differences (host, DB, Cloudflare) are outs
 
 ## 8. Verification
 
-Checked on 2026-11-17: components from `git ls-files` (excluding `node_modules`); request flow and middleware from `src/app.js` line by line; failure modes from `src/models/db.js`, `src/controllers/homeController.js`, `src/middleware/errorHandler.js` and `server.js`; pool defaults from `node_modules/pg-pool/index.js`; versions and licenses from `package-lock.json` (81 packages counted by script); CI from `.github/workflows/checks.yml` and `scripts/test/run-all.sh`; owner decisions from `PROJECT_PLAN.md` (§ 2–3 and § 7–9 "decided"; § 11 "decided for now, open to change"). Reviewers re-checked these claims against the source (`tasks/T-001.5.md`). **T-004 (2026-11-18):** § 6 was rewritten from the files in `test/` and `package.json`, and checked by running `npm test` (41 tests after the build review, 0 failures, three runs in a row, and again with `NODE_ENV=production` and an unreachable `DATABASE_URL` set in the shell). A test that forgets to fake the database was shown to fail. The CI step was checked against `scripts/test/test-ci-wiring.sh`. The setup-node commit was checked to be the commit tag `v7.1.0` points to, and part of `actions/setup-node`'s own history. **T-005 (2026-11-20):** § 2 (logs, backups, roles), § 3 (the unreachable-host fix), § 6 (the DB integration row) and § 7 (release and rollback) were updated from ADR 0002. Nothing in `src/`, `test/` or `.github/` changed, so the earlier checks still hold.
+Checked on 2026-11-17: components from `git ls-files` (excluding `node_modules`); request flow and middleware from `src/app.js` line by line; failure modes from `src/models/db.js`, `src/controllers/homeController.js`, `src/middleware/errorHandler.js` and `server.js`; versions and licenses from `package-lock.json`; CI from `.github/workflows/checks.yml` and `scripts/test/run-all.sh`; owner decisions from `PROJECT_PLAN.md`. **T-004 (2026-11-18):** the app suite was rebuilt and passes. **T-005 (2026-11-20):** migration architecture and logging decisions were updated from ADR 0002. **T-009 (2026-12-02):** the runner, seeds, reset tooling, Docker/CI PostgreSQL setup and the B5–B7 threat model were checked against `database/`, `src/models/db.js`, `server.js`, `docker-compose.yml`, `.github/workflows/checks.yml`, `scripts/test/test-ci-wiring.sh` and `test-db/`. Results: `npm test` 65/65; `npm run test:db` 100/100 on repeated runs against a fresh `postgres:17.11` built from `database/docker-init/`, and the same under Node 22.9.0 (CI's version); `sh scripts/test/run-all.sh` all pass; shellcheck v0.10.0 clean; `npm audit --audit-level=high` reports zero vulnerabilities. Deliberately breaking each guarded behaviour (guards, `withClient` release rules, reset atomicity and confirmation, lock use, I9 output, startup order, the connection timeout) made a test fail every time. CI itself has not run yet; the first PR run is recorded in `tasks/T-009.md`.
 
 ---
 

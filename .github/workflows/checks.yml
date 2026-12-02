@@ -29,6 +29,18 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    services:
+      postgres:
+        # Digest looked up with `docker manifest inspect postgres:17.11` on 2026-11-21.
+        image: postgres:17.11@sha256:996e9dc583ba9f0265a2c75547a9c95fb22c251e394749cab205a0a00e1856a1
+        env:
+          POSTGRES_PASSWORD: ci-throwaway-not-a-secret
+          POSTGRES_DB: glucoscope
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d glucoscope"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       # A pinned, checksummed shellcheck (starter T-021). test-ci-wiring.sh checks it
       # matches .githooks/README.md.
@@ -57,7 +69,7 @@ jobs:
           fi
           "$sc" --version
           "$sc" .githooks/pre-commit .githooks/commit-msg .githooks/pre-push \
-                scripts/*.sh scripts/test/*.sh
+                scripts/*.sh scripts/test/*.sh database/docker-init/*.sh
 
       # Every scripts/test/test-*.sh. run-all.sh also runs the two scan suites again
       # with the scripts under bash, which drops set -e inside $( ) where dash (this
@@ -81,6 +93,22 @@ jobs:
           node --version
           npm ci --ignore-scripts
           npm test
+
+      - name: create database roles and test database
+        env:
+          APP_DB_PASSWORD: ci-app-throwaway-not-a-secret
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -e
+          docker exec -i -u postgres -e POSTGRES_USER=postgres -e POSTGRES_DB=glucoscope -e APP_DB_PASSWORD "$PG_CONTAINER" bash < database/docker-init/01-create-app-user.sh
+          docker exec -i -u postgres -e POSTGRES_USER=postgres -e POSTGRES_DB=glucoscope -e APP_DB_PASSWORD "$PG_CONTAINER" bash < database/docker-init/02-create-test-db.sh
+
+      - name: database tests (test:db)
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgres://glucoscope_app:ci-app-throwaway-not-a-secret@localhost:5432/glucoscope
+          TEST_DATABASE_URL: postgres://glucoscope_app:ci-app-throwaway-not-a-secret@localhost:5432/glucoscope_test
+        run: npm run test:db
 
   procedure:
     name: procedure checks

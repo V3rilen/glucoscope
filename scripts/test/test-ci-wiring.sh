@@ -43,6 +43,61 @@ check_runall() {
     END { exit !found }' "$r/$ci_file" || echo "FAIL: scripts/test/run-all.sh is not a step in $ci_file"
 }
 
+# job_block <file> <job>: the lines of one job under jobs: (comment lines dropped).
+job_block() {
+  awk -v j="$2" '
+    /^[[:space:]]*#/ { next }
+    /^jobs:/ { injobs = 1; next }
+    injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { name = $1; sub(/:$/, "", name); cur = (name == j); next }
+    injobs && /^[^ ]/ { injobs = 0; cur = 0 }
+    cur { print }' "$1"
+}
+# step_with <run line>: reads a job block on stdin and prints the one step (from its
+# "- " line to the next) that has exactly that run: line.
+step_with() {
+  awk -v want="$1" '
+    /^      - / { if (found) exit; buf = "" }
+    { buf = buf $0 "\n"; line = $0; sub(/^[ \t]*-?[ \t]*/, "", line); if (line == want) found = 1 }
+    END { if (found) printf "%s", buf }'
+}
+
+# check_database_job <root>: the scripts job runs test:db (T-009) against a pinned
+# PostgreSQL 17 service, as the non-superuser app role, on glucoscope_test.
+check_database_job() {
+  r=$1 f="$r/$ci_file"
+  [ -f "$f" ] || { echo "FAIL: no CI file found"; return 0; }
+  job=$(job_block "$f" scripts)
+  [ -n "$job" ] || { echo "FAIL: $ci_file has no scripts job"; return 0; }
+  step=$(printf '%s\n' "$job" | step_with "run: npm run test:db")
+  if [ -z "$step" ]; then
+    echo "FAIL: the scripts job does not run test:db"
+  else
+    printf '%s\n' "$step" | grep -qE '^[[:space:]]+NODE_ENV: test[[:space:]]*$' || echo "FAIL: the test:db step does not set NODE_ENV: test"
+    u=$(printf '%s\n' "$step" | sed -n 's/^[[:space:]]*TEST_DATABASE_URL:[[:space:]]*//p')
+    case "$u" in
+      '') echo "FAIL: the test:db step does not set TEST_DATABASE_URL" ;;
+      postgres://postgres[:@]*|postgresql://postgres[:@]*) echo "FAIL: TEST_DATABASE_URL uses the postgres superuser" ;;
+    esac
+    case "$u" in ''|*/glucoscope_test) ;; *) echo "FAIL: TEST_DATABASE_URL is not pointed at glucoscope_test" ;; esac
+  fi
+  for s in 01-create-app-user.sh 02-create-test-db.sh; do
+    printf '%s\n' "$job" | grep -q "bash < database/docker-init/$s" || echo "FAIL: the scripts job does not run database/docker-init/$s"
+  done
+  printf '%s\n' "$job" | grep -q 'pg_isready -h 127.0.0.1' || echo "FAIL: the CI Postgres healthcheck does not use TCP"
+  imgs=$(printf '%s\n' "$job" | sed -nE 's/^[[:space:]]*image:[[:space:]]*([^[:space:]#]+).*/\1/p')
+  [ -n "$imgs" ] || echo "FAIL: the scripts job has no PostgreSQL service image"
+  c="$r/docker-compose.yml"
+  ctag=''
+  [ -f "$c" ] && ctag=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*postgres:([^[:space:]@#]+).*/\1/p' "$c" | head -n 1)
+  [ -n "$ctag" ] || echo "FAIL: docker-compose.yml names no postgres image"
+  for i in $imgs; do
+    printf '%s\n' "$i" | grep -qE '^postgres:17\.[0-9]+@sha256:[0-9a-f]{64}$' \
+      || echo "FAIL: service image $i is not pinned as postgres:17.N@sha256:<digest>"
+    t=${i#postgres:}; t=${t%%@*}
+    [ -z "$ctag" ] || [ "$t" = "$ctag" ] || echo "FAIL: the CI PostgreSQL tag $t differs from docker-compose.yml's $ctag"
+  done
+}
+
 # check_pins <root>: one "FAIL: ..." line per shellcheck pin problem in the CI file.
 check_pins() {
   r=$1
@@ -244,6 +299,7 @@ expect_fail() {
 echo "test-ci-wiring.sh"
 
 report "the workflow runs scripts/test/run-all.sh ($root)" "$(check_runall "$root")"
+report "the workflow runs guarded PostgreSQL tests" "$(check_database_job "$root")"
 report "the workflow pins shellcheck once, by checksum ($root)" "$(check_pins "$root")"
 report "every job runs on the same pinned runner image ($root)" "$(check_images "$root")"
 report "the GitHub workflow runs with least privilege ($root)" "$(check_gh_privs "$root")"
@@ -273,6 +329,62 @@ fx; rm "$tmp/fx/scripts/test/run-all.sh"
 expect_fail "a missing run-all.sh is caught" "scripts/test/run-all.sh is missing" "$(check_runall "$tmp/fx")"
 fx; rm "$tmp/fx/$ci_file"
 expect_fail "no CI file at all is a failure, not a pass" "no CI file found" "$(check_runall "$tmp/fx")"
+
+# check_testdb_suite <root>: package.json's test:db runs test-db/**/*.test.js, and that
+# glob matches test files. node --test exits 0 when its glob matches nothing (checked
+# on Node 24, T-009), so a moved folder or a broken glob would pass CI silently.
+check_testdb_suite() {
+  r=$1
+  [ -f "$r/package.json" ] || { echo "FAIL: package.json is missing"; return 0; }
+  grep -qF '"test:db": "node --env-file-if-exists=.env --test --test-concurrency=1 --test-timeout=60000 \"test-db/**/*.test.js\""' "$r/package.json" \
+    || echo "FAIL: package.json's test:db script is not the reviewed command over test-db/**/*.test.js"
+  n=0
+  [ -d "$r/test-db" ] && n=$(find "$r/test-db" -name '*.test.js' -type f | wc -l | tr -d ' ')
+  [ "$n" -ge 10 ] || echo "FAIL: test-db/ holds $n test files, not at least 10; test:db would skip suites"
+}
+report "test:db's glob matches the database suite ($root)" "$(check_testdb_suite "$root")"
+fxt() {
+  rm -rf "$tmp/fxt"; mkdir -p "$tmp/fxt/test-db/helpers"
+  cp "$root/package.json" "$tmp/fxt/package.json"
+  for i in 1 2 3 4 5 6 7 8 9 10; do : > "$tmp/fxt/test-db/s$i.test.js"; done
+}
+fxt; report "fixture: ten suites and the reviewed script pass" "$(check_testdb_suite "$tmp/fxt")"
+fxt; rm -rf "$tmp/fxt/test-db"
+expect_fail "a missing test-db/ folder is caught" "test-db/ holds 0 test files" "$(check_testdb_suite "$tmp/fxt")"
+fxt; rm "$tmp/fxt/test-db/s10.test.js"; : > "$tmp/fxt/test-db/helpers/notatest.js"
+expect_fail "too few suites are caught" "holds 9 test files" "$(check_testdb_suite "$tmp/fxt")"
+fxt; sed 's|test-db/\*\*/\*\.test\.js|testdb/**/*.test.js|' "$tmp/fxt/package.json" > "$tmp/x" && mv "$tmp/x" "$tmp/fxt/package.json"
+expect_fail "a changed test:db glob is caught" "is not the reviewed command" "$(check_testdb_suite "$tmp/fxt")"
+
+# --- Database job fixtures (T-009): copies of this tree's workflow and compose file ---
+fxd() {
+  rm -rf "$tmp/fxd"; mkdir -p "$tmp/fxd/.github/workflows"
+  cp "$root/$ci_file" "$tmp/fxd/$ci_file"
+  cp "$root/docker-compose.yml" "$tmp/fxd/docker-compose.yml"
+}
+d="$tmp/fxd/$ci_file"
+fxd; report "fixture: this tree's database job passes" "$(check_database_job "$tmp/fxd")"
+fxd; sed '/run: npm run test:db/d' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "a workflow without the test:db step is caught" "does not run test:db" "$(check_database_job "$tmp/fxd")"
+fxd; sed 's/^\([[:space:]]*\)run: npm run test:db$/\1# run: npm run test:db/' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "a commented-out test:db step doesn't count" "does not run test:db" "$(check_database_job "$tmp/fxd")"
+fxd; sed '/^[[:space:]]*NODE_ENV: test$/d' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+awk '/^[[:space:]]*APP_DB_PASSWORD: ci-app/ { match($0, /^[[:space:]]*/); print substr($0, 1, RLENGTH) "NODE_ENV: test" } { print }' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "NODE_ENV: test in another step doesn't count" "the test:db step does not set NODE_ENV: test" "$(check_database_job "$tmp/fxd")"
+fxd; sed 's|TEST_DATABASE_URL: postgres://glucoscope_app:|TEST_DATABASE_URL: postgres://postgres:|' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "a TEST_DATABASE_URL using the postgres superuser is caught" "uses the postgres superuser" "$(check_database_job "$tmp/fxd")"
+fxd; sed 's|\(TEST_DATABASE_URL: .*\)/glucoscope_test$|\1/glucoscope|' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "a TEST_DATABASE_URL naming the app database is caught" "is not pointed at glucoscope_test" "$(check_database_job "$tmp/fxd")"
+fxd; sed 's|image: postgres:17\.\([0-9]*\)@sha256:[0-9a-f]*|image: postgres:17.\1|' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "an unpinned service image is caught" "is not pinned as postgres:17.N@sha256" "$(check_database_job "$tmp/fxd")"
+fxd; awk '{ print } /^[[:space:]]*image: postgres:17/ { match($0, /^[[:space:]]*/); print substr($0, 1, RLENGTH) "image: postgres:17.11" }' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "a second, unpinned service image is caught" "service image postgres:17.11 is not pinned" "$(check_database_job "$tmp/fxd")"
+fxd; sed 's|image: postgres:17\.[0-9]*$|image: postgres:17.99|' "$tmp/fxd/docker-compose.yml" > "$tmp/x" && mv "$tmp/x" "$tmp/fxd/docker-compose.yml"
+expect_fail "a CI tag that differs from docker-compose.yml is caught" "differs from docker-compose.yml's 17.99" "$(check_database_job "$tmp/fxd")"
+fxd; sed '/02-create-test-db.sh/d' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "a job that skips the test-database init script is caught" "does not run database/docker-init/02-create-test-db.sh" "$(check_database_job "$tmp/fxd")"
+fxd; sed 's/pg_isready -h 127.0.0.1/pg_isready/' "$d" > "$tmp/x" && mv "$tmp/x" "$d"
+expect_fail "a socket-only healthcheck is caught" "healthcheck does not use TCP" "$(check_database_job "$tmp/fxd")"
 
 # --- run-all.sh fixtures: this tree's run-all.sh over stub suites -------------------
 # stub <name> [<body>]: a suite that prints its name and the SH it was given.
