@@ -3,7 +3,7 @@
 Running record of decisions, architecture, and open questions. Updated as we talk.
 Rubric: see [PROJECT_RUBRIC.md](PROJECT_RUBRIC.md).
 
-_Last updated: 2026-11-20_
+_Last updated: 2026-12-02_
 
 ---
 
@@ -260,8 +260,20 @@ glucoscope/
 | 5 | Manual entries (fingerstick/carbs/insulin/exercise) + lookup lists, chart markers |
 | 6 | Caregiver invite workflow + history, caregiver views, day comments |
 | 7 | Admin dashboard: users/roles, articles, site defaults, tickets, operational data; clinician panel + printable reports |
-| 8 | Polish, security pass, README + ERD, final deploy |
+| 8 | Polish, security pass, README + ERD, final deploy (no deploy until T-006, T-010 and T-011 are done; see § 15) |
 
 ## 14. Open Questions
 
-None. The design is settled, and the next step is the week 1 scaffold.
+None. The design is settled. The week 1 scaffold is done; the current order of work is in § 15.
+
+## 15. Scope Reset — stop building infrastructure (decided 2026-12-02)
+
+**Why:** a review on 2026-12-02 found ~350 lines of app code (two routes, no tables, no auth) against ~3,500 lines of hooks/CI/gate scripts, ~2,000 lines of tests, ~430 lines of migration tooling and ~2,500 lines of task files. The project was about 4 of 8 weeks in with the week-2 items (schema, auth, xDrip) not started. The owner replied *"lets do items 1, 2, and 4"* (in session), then dropped the fourth item (task-file bloat / `T-000` use), so only the three below apply. The review kept the full six-agent review (`AGENTS.md` § 5, owner's choice) and kept the existing infrastructure as is (no debloat).
+
+1. **Freeze infrastructure.** Nothing more is added to the migration runner (`database/`), `.githooks/`, `scripts/` or `.github/` unless a feature task is actually blocked by it. T-006 (deploy runbook), T-010 (backup/restore) and T-011 (split database roles) are **parked until week 8 / pre-deploy** — they still block any production deploy, but they are not to be started earlier. T-007 is cut to one short README Setup paragraph.
+2. **Order of work:** T-013 (schema v1 + real seed data) → accounts, sessions, bcrypt, roles → `POST /api/v1/entries` with the per-user upload secret, tested with a real phone → dashboard. Each still gets its own plan, the owner's plan approval and the review its tier requires.
+   **Data rule while T-010 and T-011 are parked (owner exception, 2026-12-02):** no backup exists before migrating (T-010), and the dev app holds the superuser password with no I9 logging enforcement (T-011) (`docs/architecture.md` threat rows B5 and B6, `docs/data-model.md` T-011 row). The owner accepts that risk for **their own** real xDrip data on their **dev** database and will point the phone at it before T-010 and T-011 land (*"i'll just use real phone data until t-010 and 11 are done. no need to wait"*, in session). T-010 and T-011 stay parked until week 8 / pre-deploy. The exception covers only the owner's own data in a dev database: another person's data, or any production database, needs T-010 and T-011 first. Treat that dev database as unbacked-up: back it up by hand if the readings matter.
+
+3. **Review is unchanged:** the full six-agent review and the tier rules in `AGENTS.md` § 5 stay as they are. (The owner declined the lighter-tier suggestion.)
+
+**For agents:** if a request would add tooling, hardening or process rather than move the order of work in item 2 forward, say so to the owner before starting it.
