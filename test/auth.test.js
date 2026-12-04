@@ -11,6 +11,7 @@ import { registerRules, readResult, COPY } from '../src/middleware/validation/au
 import { requireLogin, requireGuest } from '../src/middleware/auth.js';
 import bcrypt from 'bcryptjs';
 import path from 'node:path';
+import { inspect } from 'node:util';
 import { Liquid } from 'liquidjs';
 
 test('readSessionSecret rejects unset, 31 characters and the placeholder, and accepts 32', () => {
@@ -154,4 +155,17 @@ test('the flash partial escapes HTML and uses role alert for errors, status othe
   assert.match(html, /role="status"[^>]*>&lt;script/);
   assert.match(html, /role="alert"[^>]*>Bad\./);
   assert.equal((await liquid.renderFile('partials/flash', {})).trim(), '');
+});
+
+test('the session store errorLog and pool listener log a label and code only (AC14, I9)', async (t) => {
+  const { storeOptions, storePool } = await import('../src/models/sessionStore.js');
+  const lines = [];
+  t.mock.method(console, 'error', (...a) => lines.push(a.map((x) => inspect(x, { depth: 5 })).join(' ')));
+  const err = Object.assign(new Error('SENTINEL-message'), { code: '57P01', detail: 'SENTINEL-detail' });
+  storeOptions.errorLog('Failed to prune sessions:', err);
+  storePool.emit('error', err);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /Failed to prune sessions.*57P01/);
+  assert.match(lines[1], /idle pool client.*57P01/);
+  for (const line of lines) assert.ok(!line.includes('SENTINEL'), line);
 });

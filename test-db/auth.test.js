@@ -329,8 +329,7 @@ test("secrets stay out of logs and pages (AC14)", async (t) => {
   });
   const failed = await t0.newBrowser().post("/register", form({ email, displayName: "Zed Secretname" }));
   assert.equal(failed.status, 500);
-  assert.ok(!failed.body.includes(email));
-  lines.push(...lines.splice(0).map((l) => l)); // keep captured lines
+  assert.ok(!failed.body.includes(email) && !failed.body.includes("Zed Secretname") && !/\$2[aby]\$/.test(failed.body));
   assert.ok(lines.some((l) => l.includes("23514")), "the sanitised code reached the real error handler log");
   for (const l of lines) {
     assert.ok(!l.includes(email) && !l.includes(u.email) && !l.includes("Zed Secretname") && !/\$2[aby]\$/.test(l), l);
