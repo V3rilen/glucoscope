@@ -25,7 +25,7 @@ _Last updated: 2026-12-02_
 | Views | LiquidJS | All pages server-side rendered |
 | Charts | Server-rendered (no client-side chart libraries) | Plan: inline SVG generated on the server |
 | Database | **PostgreSQL**, self-hosted | Still recommended after host/DB requirement was relaxed (see below) |
-| Auth | `express-session` + bcrypt | Rubric: sessions, no JWT |
+| Auth | `express-session` + `bcryptjs` | Rubric: sessions, no JWT. `bcryptjs` (pure JavaScript, owner's choice, 2026-12-02) replaces native `bcrypt` |
 | Session store | PostgreSQL via `connect-pg-simple` | Used instead of the default MemoryStore, which is dev-only and loses sessions on restart |
 | Hosting | App + PostgreSQL on the same self-hosted machine, behind Cloudflare | See section 8 |
 
@@ -260,7 +260,7 @@ glucoscope/
 | 5 | Manual entries (fingerstick/carbs/insulin/exercise) + lookup lists, chart markers |
 | 6 | Caregiver invite workflow + history, caregiver views, day comments |
 | 7 | Admin dashboard: users/roles, articles, site defaults, tickets, operational data; clinician panel + printable reports |
-| 8 | Polish, security pass, README + ERD, final deploy (no deploy until T-006, T-010 and T-011 are done; see § 15) |
+| 8 | Polish, security pass, README + ERD, final deploy (no deploy until T-006, T-010, T-011 and T-016 are done; see § 15) |
 
 ## 14. Open Questions
 

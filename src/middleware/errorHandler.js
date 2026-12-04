@@ -23,7 +23,8 @@ export function errorHandler(err, req, res, next) {
   res.status(status).render('pages/error', {
     title: status === 404 ? 'Page not found' : 'Error',
     status,
-    message: publicMessage(status),
+    message: err.publicMessage ?? publicMessage(status),
+    link: err.link ?? null,
     stack: process.env.NODE_ENV === 'production' ? null : err.stack,
   });
 }

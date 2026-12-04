@@ -8,7 +8,7 @@
 
 ## 1. Routes and endpoints
 
-Every request goes through the middleware chain in § 2 in order. There are exactly two application routes, both in `src/routes/index.js`. No route requires authentication, because the app has no authentication yet (§ 10).
+Every request goes through the middleware chain in § 2 in order. Application routes live in `src/routes/index.js` (R1, R2) and the routers it mounts, `src/routes/auth.js` and `src/routes/account.js` (R6–R11, T-015). Guards: `requireLogin` and `requireGuest` (`src/middleware/auth.js`). `requireRole` is [T-017](../tasks/T-017.md).
 
 | # | Method | Path | Auth | Handler | Success response | Other responses |
 |---|---|---|---|---|---|---|
@@ -17,6 +17,14 @@ Every request goes through the middleware chain in § 2 in order. There are exac
 | R3 | `GET`, `HEAD` | any path that matches a file under `public/`, served **at the site root**. Today the only file is `public/css/styles.css` → `/css/styles.css` | none | `express.static(path.join(rootDir, 'public'))`, `src/app.js:32`, default options | `200` with the file and serve-static's default `Cache-Control: public, max-age=0` | A directory path without a trailing slash redirects (`GET /css` → `301 Location: /css/`, no `no-store`), and `/css/` then gives R5 (404). A miss falls through to the next middleware, which leads to R5. |
 | R4 | `OPTIONS` | `/`, `/health` | none | the router's automatic `OPTIONS` responder (Express 5 `router` package) | `200`, `text/plain`, body `GET, HEAD`, header `Allow: GET, HEAD`, plus `no-store` (M7) | — |
 | R5 | any other | anything R1–R4 do not answer, including other methods on `/` and `/health` (for example `POST /`) | none | `notFound` then `errorHandler`, `src/middleware/errorHandler.js` | n/a | `404` HTML error page (§ 3.3). Express 5 sends no `405`. |
+| R6 | `GET` | `/register` | `requireGuest` | `showRegister`, `src/controllers/authController.js` | `200` form (email, display name, password, confirm). Registration closed → `200` with the closed copy and no form | signed in → `302` `/account`; a missing `site_settings` row fails closed (500) |
+| R7 | `POST` | `/register` | `requireGuest` | `register` | validates, inserts the user with role `user` (server-chosen), regenerates the session, sets the flash "Your account has been created.", `303` `/account` | validation → `422` form re-rendered; duplicate email (case-insensitive) → `422`; closed → `403` with "Registration is closed. Already have an account? Sign in." |
+| R8 | `GET` | `/login` | `requireGuest` | `showLogin` | `200` form. Creates no session row | signed in → `302` `/account` |
+| R9 | `POST` | `/login` | `requireGuest` | `login` | right password: regenerate, `303` `/account` | any failure (wrong password, unknown email, inactive account, missing field) → `401`, one message, byte-identical bodies |
+| R10 | `POST` | `/logout` | `requireLogin` | `logout` | regenerate (old row deleted), flash "You have signed out.", `303` `/login`. No `GET /logout` (404) | signed out → `303` `/login`, no flash, no session row |
+| R11 | `GET` (and `HEAD`) | `/account` | `requireLogin` | `showAccount`, `src/controllers/accountController.js` | `200`: "Welcome, {display name}", name, email, role | signed out → `302` `/login` with the info flash "Please sign in to see that page."; `HEAD` → `303`, no flash |
+
+**Redirect codes (T-015):** every redirect after a `POST` is `303`; `requireLogin` on `GET` and `requireGuest` on `GET` use `302` (`requireGuest` on a non-`GET` uses `303`); `requireLogin` on any other method (including `HEAD`) uses `303` with no flash. **Guarded by:** `test-db/auth.test.js`, `test-db/authProduction.test.js`, `test/auth.test.js`.
 
 **R1, invariant:** `GET /` renders HTML with status 200 and needs no database. **Blast radius:** the header brand link and the "Home" nav link (`src/views/partials/header.liquid:3,5`) and the "Back to home" link on the error page (`src/views/pages/error.liquid:5`) all point here. **Guarded by:** `test/app.test.js` (status, content type, layout and page content).
 
@@ -43,11 +51,14 @@ From `src/app.js`. The order matters. Each layer applies only to requests that r
 | M5 | 32 | `express.static(public/)` | R3. Runs before M6 and M7. | Static files would start getting `no-store` if moved below M7 |
 | M6 | 33 | `express.urlencoded({ extended: false })` | Parses `application/x-www-form-urlencoded` bodies into `req.body`, using Express 5 / body-parser defaults (100 kb limit). A body it rejects raises a 4xx error that goes **straight to the error handler, skipping M7**: oversized → 413, unsupported charset → 415, a `Content-Encoding` it can't decode (for example a body that claims gzip but isn't) → 400. With `extended: false` a merely odd body does not error. The error page still carries `no-store`, because `errorHandler` sets it (§ 3.3). | Future form handlers. No handler reads `req.body` today. |
 | M7 | 36–39 | sets `Cache-Control: private, no-store` | **Every response that reaches this point** (R1, R2, R4 and R5) carries `Cache-Control: private, no-store`, so neither Cloudflare nor browsers store pages that may contain health data. Errors raised before it (in M5 or M6) skip it; `errorHandler` sets the same header on every error page, so I3 holds anyway (§ 3.3). | Health data could be cached by Cloudflare or a shared browser. Security invariant (§ 9 I3). |
-| M8 | 41 | `app.use(routes)` | Mounts R1 and R2 | — |
+| M7a | — | `session` (`express-session` + `connect-pg-simple`, cookie `glucoscope.sid`) | After M7, **after** M5 so assets never touch the store. `httpOnly`, explicit `SameSite=Lax`, `Secure` in production (needs M4), `maxAge` 7 days, `rolling`, `saveUninitialized: false`, `resave: false`. `sess` keys are a subset of `cookie`, `userId`, `flash` | Sessions, sign-in, § 9 |
+| M7b | — | `loadUser` | Skipped when `req.session.userId` is absent (no query). Otherwise one primary-key lookup (never `password_hash`); a missing or inactive user **regenerates** the session (never `destroy`) and continues signed out. Sets `req.user` and `res.locals.currentUser` | Every guard, the header |
+| M7c | — | `flash` | `req.flash(type, message)` (`success`, `info`, `error`; fixed copy only). Wraps `res.render`: moves the queue to `res.locals.flash` on the next render, except for `HEAD`, an empty queue, or `statusCode >= 400` | Feedback across redirects |
+| M8 | 41 | `app.use(routes)` | Mounts R1, R2 and R6–R11 | — |
 | M9 | 43 | `notFound` | Turns any request that reaches it into a 404 error | R5 |
 | M10 | 44 | `errorHandler` | Must be last, and must keep exactly **four** parameters (`src/middleware/errorHandler.js:13-14`). Express recognizes an error handler by its arity. | With 3 parameters Express treats it as normal middleware: errors would reach Express's default handler and could leak stack traces |
 
-Not present: no JSON body parser (`express.json`), no session, cookie, CSRF, CORS, compression, security-header (CSP/HSTS), logging or rate-limit middleware.
+Not present: no JSON body parser (`express.json`), no CSRF tokens (ADR 0003: `SameSite=Lax` only), no CORS, no `method-override`, no compression, security-header (CSP/HSTS), logging or rate-limit middleware (rate limiting is [T-016](../tasks/T-016.md)).
 
 **Guarded by:** `test/app.test.js` (M1 views root, by every page and error-page render; M2 on pages, `/health`, static files, 404s and parser errors; M3; M4 off; M5–M7 headers; M6 parser errors), `test/app.production.test.js` (M4 on), `test/errorHandler.test.js` (M10 arity). M1's production template cache can't be observed from a test and is not guarded. The "Not present" list is checked by review only.
 
@@ -71,6 +82,7 @@ Not present: no JSON body parser (`express.json`), no session, cookie, CSRF, COR
   - 404 → `We couldn't find that page.`
   - other < 500 → `That request couldn't be processed.`
   - ≥ 500 → `Something went wrong on our end. Please try again.`
+- **`err.publicMessage` and `err.link` (T-015):** an error may carry a `publicMessage` (replaces the default message) and a `link` (`{ href, text }`, rendered after it). Defaults are unchanged. The registration-closed page is rendered by the controller with its own copy (403) and does not use them yet.
 - The page always includes a **"Back to home"** link to `/` (`src/views/pages/error.liquid:5`).
 - **Stack traces:** `stack` is `null` when `NODE_ENV === 'production'`, otherwise `err.stack`, which renders in `<pre class="error-stack">` (line 27, `error.liquid:6-8`). The 404 error's message includes `req.originalUrl`, so in development a user-supplied URL is echoed back inside the stack. That is safe only because of output escaping (§ 9 I2).
 
@@ -85,25 +97,37 @@ Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/
 | `src/views/layouts/main.liquid` | layout `main`, defines block `content` | `title`, `siteName` | each page's render locals and `app.locals` |
 | `src/views/pages/home.liquid` | page (`{% layout 'main' %}`) | `siteName` | `app.locals` |
 | `src/views/pages/error.liquid` | page | `status`, `title`, `message`, `stack` | `errorHandler` |
-| `src/views/partials/header.liquid` | partial, included with `{% render %}` | `siteName` (passed explicitly) | `main.liquid:10` |
+| `src/views/pages/login.liquid`, `register.liquid` | pages | `values`, `failed`, `loginFailed` / `errors`, `values`, `duplicateEmail`, `closed`, `passwordRule` | `authController` |
+| `src/views/pages/account.liquid` | page | `account` (`req.user`: id, displayName, email, role) | `accountController` |
+| `src/views/partials/flash.liquid` | partial, first child of `<main>`, outside `{% block content %}` | `flash` (passed explicitly) | `main.liquid` |
+| `src/views/partials/field-error.liquid` | partial | `id`, `message` | `register.liquid` |
+| `src/views/partials/header.liquid` | partial, included with `{% render %}` | `siteName`, `currentUser` (both passed explicitly; must render when `currentUser` is unset, because an M6 parser error reaches the error handler before the session runs) | `main.liquid` |
 | `src/views/partials/footer.liquid` | partial, included with `{% render %}` | `siteName` (passed explicitly) | `main.liquid:14` |
 
 **Invariants**
 - Every page sets `title` and uses `{% layout 'main' %}` with `{% block content %}`. The browser tab reads `{{ title }} | {{ siteName }}`.
 - Partials are included with `render`, which **isolates scope**: a partial sees only the variables passed to it (today just `siteName`). Adding a variable to a partial means passing it explicitly in `main.liquid`.
 - `outputEscape: 'escape'` HTML-escapes every `{{ }}` output by default (§ 9 I2).
-- Page-level user-facing text: `<html lang="en">`; `<nav aria-label="Main">` with one link, "Home"; the footer disclaimer "*{{ siteName }} displays glucose data for information only and is not a medical device.*" (`footer.liquid:3`).
+- Page-level user-facing text: `<html lang="en">`; `<nav aria-label="Main">` with "Home" and, signed out, "Sign in" and "Create account"; signed in, the display name, "Account" and a "Sign out" `<button>` in a `POST` form (a future skip link must target `<main>`, not the `<h1>`); the footer disclaimer "*{{ siteName }} displays glucose data for information only and is not a medical device.*" (`footer.liquid:3`).
 
-**CSS class coupling** (`public/css/styles.css` ↔ templates): `container` (`main.container`, header, footer), `site-header`, `site-header__inner`, `site-header__brand`, `site-footer`, `lead`, `error-stack`. Renaming one on either side silently drops its styling.
+**CSS class coupling** (`public/css/styles.css` ↔ templates): `container` (`main.container`, header, footer), `site-header`, `site-header__inner`, `site-header__brand`, `site-footer`, `lead`, `error-stack`, `flash`, `flash--success|info|error`, `error-summary`, `form`, `field`, `field-error`, `hint`, `link-button`, `details`, `site-header__form`. Renaming one on either side silently drops its styling.
 
-**Guarded by:** `test/app.test.js` (the layout title, `lang`, stylesheet link, brand and nav links, footer disclaimer and home heading; the error page's title, heading, message and "Back to home" link). The CSS class coupling is checked by review only.
+**Guarded by:** `test-db/auth.test.js` (header, nav, form accessibility attributes, flash placement and roles); `test/app.test.js` (the layout title, `lang`, stylesheet link, brand and nav links, footer disclaimer and home heading; the error page's title, heading, message and "Back to home" link). The CSS class coupling is checked by review only.
 
 ## 5. Public interfaces — exported module signatures
 
 | Module | Export | Signature and behaviour | Callers (blast radius) |
 |---|---|---|---|
 | `src/app.js` | `default` | The configured Express app. **Does not call `listen`**, so it can be imported by tests. | `server.js:1`, and the T-004 tests (`test/*.test.js`). |
-| `src/routes/index.js` | `default` | An Express `Router` with R1 and R2 | `src/app.js:4,41` |
+| `src/routes/index.js` | `default` | An Express `Router` with R1, R2 and the routers below | `src/app.js:4,41` |
+| `src/routes/auth.js`, `src/routes/account.js` | `default` | Routers for R6–R10 and R11 | `src/routes/index.js` |
+| `src/config.js` | `readSessionSecret(env)` → `string` | Throws (message with a `Next:` line, never the value) when `SESSION_SECRET` is unset, under 32 characters, or the `.env.example` placeholder | `server.js`, `src/app.js` |
+| `src/models/sessionStore.js` | `store`, `storeOptions`, `storePool`, `closeSessionStore()` | Own `pg.Pool` (`TimeZone=UTC`, `max: 5`); code-only `errorLog`; `createTableIfMissing: false`; prune every 15 minutes (off when `NODE_ENV=test`). `closeSessionStore()` stops the timer and ends the pool | `src/middleware/session.js`, tests |
+| `src/middleware/session.js` | `createSession(secret)`, `regenerate(req)`, `save(req)` | Cookie settings per M7a; promise wrappers | `src/app.js`, controllers, `loadUser` |
+| `src/middleware/loadUser.js`, `flash.js`, `auth.js` | `loadUser`, `flash`, `requireLogin`, `requireGuest` | M7b, M7c, R6–R11 guards | `src/app.js`, routers |
+| `src/middleware/validation/auth.js` | `registerRules`, `loginRules`, `readResult(req)`, `COPY` | express-validator chains; passwords 8 to 72 **bytes** | `authController` |
+| `src/models/userModel.js` | `createUser({ email, password, displayName })` → id, `verifyLogin(email, password)` → `{ id }` or `null`, `DUMMY_HASH`, `DuplicateEmailError` | bcryptjs cost 12, async only. `password_hash` never leaves this file. Re-checks the 72-byte limit (bcryptjs truncates silently). `users` write errors are rethrown with only the code and constraint (I9) | `authController` |
+| `src/models/siteSettingsModel.js` | `isRegistrationOpen()` | A missing `site_settings` row throws, so registration fails closed | `authController` |
 | `src/controllers/homeController.js` | `showHome(req, res)` | Renders `pages/home` | `src/routes/index.js:6` |
 | | `showHealth(req, res)` → `Promise<void>` | Async. Awaits `checkConnection()`, which never rejects. | `src/routes/index.js:7` |
 | `src/middleware/errorHandler.js` | `notFound(req, res, next)` | Calls `next(err)` with `err.status = 404`, message `Not found: <originalUrl>` | `src/app.js:43` |
@@ -153,12 +177,13 @@ The app reads env vars through `process.env`. `npm start` and `npm run dev` load
 | Var | Read at | Required? | Default | Controls | Secret? |
 |---|---|---|---|---|---|
 | `NODE_ENV` | `src/app.js:9`, `src/middleware/errorHandler.js:27`, `database/lib/guards.js:7,33`, `database/lib/paths.js:9` | Must be `production` in production (§ 9 I1) | unset, which behaves as "not production" | **Security-relevant.** If it is anything other than exactly `production` (including unset or `prod`): stack traces render on error pages, `trust proxy` is off, and the Liquid template cache is off. It also **gates destructive tooling**: `db:reset` and `db:seed --test` refuse unless it is `development` or `test`; `test:db` refuses `production`; `GLUCOSCOPE_DB_FIXTURE_DIR` is honoured only when it is `test` | no |
+| `SESSION_SECRET` | `src/config.js` (`readSessionSecret`), called by `server.js` before the database wait and by `src/app.js` | **required**; at least 32 characters and not the `.env.example` placeholder, or startup exits 1 with a `Next:` line | none | Signs the session cookie. Tests set their own in-process. | **yes**, never log it |
 | `PORT` | `server.js:4` | optional | `3000` | Listening port | no |
 | `DATABASE_URL` | `src/models/db.js:3`; parsed by `database/lib/guards.js:15` for the allowlist | Effectively required (the app and every `db:*` CLI use it; startup refuses when unset). If unset, `pg` falls back to the `PG*` vars and its own defaults (localhost:5432, OS user) | none | PostgreSQL connection string | **yes**, it contains the DB password |
 | `TEST_DATABASE_URL` | `database/lib/guards.js:27`, `test-db/helpers/testDb.js` | required by `npm run test:db`, which throws (never skips) when it is unset | none | Connection string for `glucoscope_test`. Must parse to `glucoscope_test`, differ from `DATABASE_URL`, and connect to `current_database() = glucoscope_test` | **yes**, it contains the app-role password |
 | `GLUCOSCOPE_DB_FIXTURE_DIR` | `database/lib/paths.js:9` | test-only | unset | Folder holding `migrations/`, `seed.sql`, `seed-test.sql` for the `db:*` CLIs, so `test:db` never writes into `database/`. **Ignored unless `NODE_ENV=test`.** | no |
 
-`.env.example` lists `NODE_ENV`, `PORT`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `DATABASE_URL` and `TEST_DATABASE_URL`. Current `db:*` CLIs use `DATABASE_URL`; `MIGRATION_DATABASE_URL` is future T-011 scope.
+`.env.example` lists `NODE_ENV`, `PORT`, `SESSION_SECRET`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `DATABASE_URL` and `TEST_DATABASE_URL`. Current `db:*` CLIs use `DATABASE_URL`; `MIGRATION_DATABASE_URL` is future T-011 scope.
 
 **Compose-only variables** (read by `docker-compose.yml` and `database/docker-init/*.sh` when the database volume is first created; no app code reads them):
 
@@ -186,7 +211,7 @@ From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1
 - `"engines": { "node": ">=22.9.0" }`: needed for `--env-file-if-exists` (added in Node 22.9.0) and `import.meta.dirname` (`src/app.js:7`).
 - Scripts: `start` = `node --env-file-if-exists=.env server.js`; `dev` = `node --watch --env-file-if-exists=.env server.js`. `test` = `node --import ./test/setup.js --test "test/**/*.test.js"` (T-004): Node's built-in runner, each file in its own process, with `test/setup.js` preloaded as the database tripwire. It does **not** load `.env`.
 - Database scripts (T-009, ADR 0002): `db:up` = `docker compose up -d --wait`; `db:migrate`, `db:seed`, `db:reset` = `node --env-file-if-exists=.env database/<name>.js` (flags after `--`: `--confirm-destructive`, `--test`, `--yes`; § 5); `test:db` = `node --env-file-if-exists=.env --test --test-concurrency=1 --test-timeout=60000 "test-db/**/*.test.js"` (files one at a time against `glucoscope_test`; no tripwire). There is no `db:setup`.
-- Runtime dependencies (exact versions from `package-lock.json`): `express` 5.3.0, `liquidjs` 10.30.1, `pg` 8.23.1. See `architecture.md` § Stack.
+- Runtime dependencies (exact versions from `package-lock.json`): `express` 5.3.0, `liquidjs` 10.30.1, `pg` 8.23.1, `express-session` 1.19.0 (MIT), `connect-pg-simple` 10.0.0 (MIT), `bcryptjs` 3.0.3 (BSD-3-Clause; pure JavaScript, owner's choice), `express-validator` 7.3.2 (MIT). No `cors`, `method-override` or CSRF library (ADR 0003). See `architecture.md` § Stack.
 - Dev dependency: `pg-connection-string` `^2.14.1` (owner call 4, T-009): the same range `pg` 8.23.1 requires, so npm keeps one copy and the guards parse URLs exactly as `pg` does. **Bump it only together with `pg`.** `database/lib/guards.js` imports it, and so do `db:seed` and `db:reset`; in an install without dev dependencies it still resolves, because `pg` itself depends on it (`package-lock.json`).
 
 ### 7.4 Feature flags
@@ -199,7 +224,7 @@ From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1
 | Third-party integrations called by code | **PostgreSQL only** (`src/models/db.js`, `database/`). Failure: `query` rejects, `checkConnection` returns `false`, and startup retries or exits. Timeout: 5 seconds for pool connection/queue waits (§ 6). |
 | Infrastructure in the request path, not called by code | **Cloudflare**, the owner's decision in `PROJECT_PLAN.md` § 8. The app's only coupling is M4 (`trust proxy`) and M7 (`no-store`). How the origin is connected and its SSL mode are `UNKNOWN — needs human confirmation` (T-006). |
 | Events, queues, webhooks published or consumed | **None** (grep finds no emitter, queue or webhook code) |
-| Scheduled jobs and cron | **None** in the repo. DB backups (`pg_dump`) are planned in `PROJECT_PLAN.md` § 8 but do not exist (T-006). |
+| Scheduled jobs and cron | **One internal timer (T-015):** `connect-pg-simple` prunes expired `session` rows every 15 minutes (`unref`'d; off under `NODE_ENV=test`); it has no entry point. **Anonymous `session` rows** exist for a signed-out visitor only when a flash is set: the `requireLogin` redirect, logout, and the `loadUser` regeneration. They are pruned after their 7-day lifetime and are unthrottled until [T-016](../tasks/T-016.md). No cron in the repo. DB backups (`pg_dump`) are planned in `PROJECT_PLAN.md` § 8 but do not exist (T-006). |
 | Outbound HTTP calls | **None** |
 
 ## 9. Cross-cutting invariants
@@ -213,12 +238,14 @@ From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1
 | I5 | The error handler stays last and keeps 4 parameters | M10 | Express's default error page, which may leak detail | `test/errorHandler.test.js` (4 parameters); "stays last" by review |
 | I6 | `src/app.js` never calls `listen`; only `server.js` does | § 5 | Tests could no longer import the app without opening a port | `test/app.test.js` |
 | I7 | No secret is committed. Secrets live only in `.env` (gitignored). | `.gitignore`, `.githooks/pre-commit`, `scripts/ci-checks.sh` | Credential leak | the secret scan in the pre-commit hook and CI (`scripts/test/test-pre-commit.sh`, `test-ci-checks.sh`) |
-| I8 | Glucose and other health data is never sent to an admin view (owner decision, `PROJECT_PLAN.md` § 3) | Planned. No data exists yet. | Privacy breach. Becomes a code-level contract when the first data route lands. | n/a until built |
+| I8 | Glucose and other health data is never sent to an admin view (owner decision, `PROJECT_PLAN.md` § 3) | Planned. No data route exists yet. Enforcement (`requirePatientAccess`) is handed to the dashboard task; `requireRole` is T-017. | Privacy breach. Becomes a code-level contract when the first data route lands. | n/a until built |
+| I10 | Authentication and session rules (T-015): the role is chosen by the server at registration (the body is never read for it); `sess` keys are a subset of `cookie`, `userId`, `flash`; `password_hash` never leaves `userModel.js` (never logged, rendered, or put in `res.locals` or `sess`); flash messages are fixed literal strings (no request data, because `sess` is stored); `users` write errors are sanitised in the model; async bcryptjs only (no `hashSync`, `compareSync`, `genSaltSync`, `setRandomFallback`); a login failure gives one message and runs one `compare` even for an unknown email | `src/models/userModel.js`, `src/middleware/flash.js`, `src/controllers/authController.js` | Privilege escalation, credential and PII leaks, account enumeration | `test-db/auth.test.js`, `test/auth.test.js`. **Review only:** flash literals, no `*Sync` hashing |
+| I11 | CSRF without tokens (ADR 0003): (1) no change to application state on `GET` or `HEAD` and no `method-override` (the only `GET` session side effects: the rolling `expire` touch, writing or consuming a flash, the `loadUser` regeneration); (2) every `Set-Cookie` has an explicit `SameSite=Lax` (or `Strict`), never `None`; (3) no CORS and no `Access-Control-Allow-Credentials`; (4) future non-browser endpoints (`/api/v1/entries`) authenticate with a header secret, never the session cookie | `src/middleware/session.js`, routers | CSRF on a state-changing route | `test-db/auth.test.js` (GET allowlist walker with self-test, `SameSite` on every cookie source, no CORS headers, no `cors`/`method-override` dependency) |
 | I9 | Database errors are logged as a label and the error code only: never `message`, `detail`, `hint`, the error object, `cause`, query text, row values, URLs or passwords. **Built** (T-009) for the migration, seed, reset and lock paths, every CLI's top-level error output, `withClient`, `waitForDatabase` and `server.js` startup, and (owner-approved 2026-12-02) the pool's idle-client listener and `checkConnection`. **Not yet:** `errorHandler` still logs full errors (T-011, which also makes I9 binding). | `database/lib/output.js`, `database/lib/migrator.js`, `database/lib/seeder.js`, `database/lib/lock.js`, `src/models/db.js`, `server.js` | Health data and emails echoed in PostgreSQL messages reach logs | sentinel tests (a value that must never appear, plus the code that must): `test-db/cli.test.js` (failing migration and failing reset, `22P02`; CLI `28P01`), `test-db/migrate.test.js` and `test-db/seed.test.js` (`22P02`), `test-db/withClient.test.js`, `test/db.test.js`, `test/output.test.js`, `test-db/server.test.js`, `test-db/startup.test.js`. **Review only:** the pool's idle-client listener (`db.js:19-21`; the pool instance is not exported, so no test can emit on it) and the lock-cleanup log line (`lock.js:21`). `errorHandler` → T-011 |
 
 ## 10. Absent today (recorded as fact so no one assumes otherwise)
 
-There is no authentication, no sessions (the `session` table exists but nothing uses it), no code that reads or writes the app tables, no CSRF protection, no input validation, no rate limiting, no security headers beyond M2 and M7 (no CSP, no HSTS), no JSON body parser, no request logging, no graceful shutdown, and no deployment configuration in the repo. The migration runner, seed loaders, reset tooling and CI test database now exist; schema v1 (T-013) exists. `express-session`, `bcrypt` and `connect-pg-simple` are **decided but not installed**.
+Accounts, sign-in and sessions exist since T-015 (R6–R11). There is no password reset, no email verification, no auth audit log, no role-gated page (T-017), no CSRF tokens (ADR 0003), **no rate limiting (login and register are unthrottled until [T-016](../tasks/T-016.md))**, no code that reads or writes the health tables, no input validation beyond the auth forms, no security headers beyond M2 and M7 (no CSP, no HSTS), no JSON body parser, no request logging, no graceful shutdown, and no deployment configuration in the repo. The migration runner, seed loaders, reset tooling and CI test database now exist; schema v1 (T-013) exists. Known residual race (accepted): a concurrent request on the old session id that modifies its session can write the row back after logout or a `loadUser` regeneration (`touch` is update-only, so the window is narrow).
 
 ## 11. Verification
 

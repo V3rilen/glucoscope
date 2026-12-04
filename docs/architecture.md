@@ -68,8 +68,11 @@ A request passes through the middleware chain in `contracts.md` § 2. Static fil
 | B1 | Information disclosure (caching) | `Cache-Control: private, no-store` on every non-static response (`src/app.js:36-39`), and on every error page by the error handler itself (`src/middleware/errorHandler.js:22`) | Cloudflare cache rules are outside the repo: `UNKNOWN` (T-006). Static files and the directory redirect are cacheable (`public, max-age=0`); this is safe only while `public/` holds no user data. |
 | B1 | Information disclosure (errors) | Stack traces hidden when `NODE_ENV=production` (`errorHandler.js:27`) | Depends on I1 (`contracts.md` § 9) being set on the server |
 | B1 | Tampering / XSS | Liquid `outputEscape: 'escape'` (`src/app.js:16`) | No CSP |
-| B1 | Spoofing / elevation | — | No authentication exists yet (planned: `express-session` + bcrypt, `PROJECT_PLAN.md` § 2) |
-| B1 | Denial of service | Cloudflare in front (owner decision); urlencoded body limit 100 kb | No rate limiting (planned, `PROJECT_PLAN.md` § 8). `/health` runs a DB query per call and is public. |
+| B1 | Spoofing / elevation | Sessions in PostgreSQL (`express-session` + `connect-pg-simple`); passwords hashed with bcryptjs cost 12, 8–72 bytes; session id regenerated on sign-in, registration, logout and when a user is deactivated or deleted; `users.is_active` and the role are read from the database on every signed-in request; the role is chosen by the server at registration; cookie `HttpOnly`, `SameSite=Lax`, `Secure` in production; `SESSION_SECRET` is checked at startup | The first admin is made by a `psql` command (README). No password reset, no MFA (T-015 out of scope) |
+| B1 | Tampering / CSRF | Explicit `SameSite=Lax` on every cookie; no state change on `GET` (`contracts.md` § 9 I11; [ADR 0003](./decisions/0003-csrf-samesite-only.md)) | No tokens: old browsers, same-site (sibling subdomain) attackers, and login/register CSRF are accepted gaps |
+| B1 | Brute force / enumeration / bcrypt CPU exhaustion | One generic login failure message; one `compare` even for unknown emails | **No rate limiting until [T-016](../tasks/T-016.md)**, which blocks production deploy. Registration reveals whether an email exists (accepted) |
+| B1 | Denial of service (storage): anonymous `session` rows | Rows only when a flash is set for a signed-out visitor (the `requireLogin` redirect, logout, the `loadUser` regeneration); pruned every 15 minutes after their 7-day lifetime | Unthrottled until T-016 |
+| B1 | Denial of service | Cloudflare in front (owner decision); urlencoded body limit 100 kb | No rate limiting (T-016, `PROJECT_PLAN.md` § 8). `/health` runs a DB query per call and is public. |
 | B2 | Spoofing (bypassing Cloudflare to reach the origin directly) | — | `UNKNOWN` (T-006). If the origin is reachable directly, `trust proxy` lets a client forge `X-Forwarded-*`. |
 | B2 | Information disclosure | — | Origin TLS / SSL mode `UNKNOWN` (T-006) |
 | B3 | Information disclosure / tampering | Parameterized-query rule (`db.js:23`) | DB TLS off unless `PGSSLMODE` is set. Loopback-only and role privileges `UNKNOWN` (T-006). |
@@ -80,14 +83,14 @@ A request passes through the middleware chain in `contracts.md` § 2. Static fil
 | B6 | Elevation: the dev app process holds the superuser password | Loopback-only port; dev and fixture data only | **Known dev limit:** `npm start` loads `.env`, which holds `POSTGRES_PASSWORD`. T-006 must not do this in production (the app env must hold only the app role's URL). |
 | B6, B5 | Tampering: `test:db` run against the dev database | `test:db` runs four guards (parsed name `glucoscope_test`, `TEST_DATABASE_URL` differs from `DATABASE_URL`, `NODE_ENV` not `production`, `current_database()` is `glucoscope_test`) before any `DROP` and before spawning any CLI; CLI fixtures live in a temporary folder (`GLUCOSCOPE_DB_FIXTURE_DIR`, honoured only when `NODE_ENV=test`) | — |
 | B7 | Information disclosure (credential leak) | Only committed throwaway passwords; values pass through `env:`, never `${{ }}` inside `run:` and never on the host argv | Inside the container, `01-create-app-user.sh` passes the app password on psql's argv (visible to `ps` there); accepted for throwaway and dev credentials. |
-| All | Repudiation | — | No request or audit logging. Only ≥500 errors and pool errors go to stderr. |
+| All | Repudiation | — | No request or audit logging, and no auth audit log (sign-ins, sign-outs and failures are not recorded). Only ≥500 errors and pool errors go to stderr. |
 
 ### Identity and secrets
-- No user identity exists yet. Planned: session-based auth (`express-session`, bcrypt, PostgreSQL session store via `connect-pg-simple`); roles `admin`, `clinician`, `user`; caregiving as a `care_links` relationship (`PROJECT_PLAN.md` § 2–4).
+- Identity (T-015): session-based auth (`express-session`, bcryptjs, PostgreSQL session store via `connect-pg-simple`); roles `admin`, `clinician`, `user` (`requireRole` is T-017); caregiving as a `care_links` relationship is planned (`PROJECT_PLAN.md` § 2–4). `/account` shows the user's email, under `no-store` (I3).
 - Secrets live in environment variables, loaded from a gitignored `.env` (`.gitignore`, `.env.example`, `package.json` scripts). There is no secret manager. The pre-commit hook and CI scan for common token formats (`.githooks/pre-commit`, `scripts/ci-checks.sh`).
 
 ### Absent controls
-See `contracts.md` § 10: no auth, sessions, CSRF protection, validation, rate limiting, CSP or HSTS, or request logging. The comment about "secure session cookies" at `src/app.js:28-29` describes a future need; there are no sessions.
+See `contracts.md` § 10: no rate limiting (T-016), CSRF tokens (ADR 0003), password reset, auth audit log, CSP or HSTS, or request logging. The `secure` session cookie in production depends on `trust proxy` (M4).
 
 ## 3. Failure modes
 
@@ -126,7 +129,7 @@ Logging is `console.log` / `console.error` to stdout and stderr only. The pool l
 | Views | LiquidJS **10.30.1**, server-rendered, no client framework | in code | Course allows EJS or Liquid; rubric requires SSR |
 | Charts | Server-generated inline SVG, no client chart library | planned | Keeps everything SSR |
 | Database | PostgreSQL via `pg` **8.23.1** | driver in code, no schema yet | `TIMESTAMPTZ`, window and percentile functions, `ON CONFLICT`, constraints |
-| Auth | `express-session` + bcrypt + `connect-pg-simple` | **decided, not installed** | Rubric requires sessions, not JWT |
+| Auth | `express-session` + `bcryptjs` + `connect-pg-simple` (+ `express-validator`) | **installed (T-015)**; bcryptjs is pure JavaScript, the owner's choice over native `bcrypt` | Rubric requires sessions, not JWT |
 | Package manager | npm (`package-lock.json`, lockfileVersion 3) | in code | — |
 | Hosting | Self-hosted machine behind Cloudflare | decided; live deploy `UNKNOWN` (T-006) | Instructor allows any host |
 | Secrets | `.env` file + environment variables | in code | Simple single-host deploy |
@@ -197,7 +200,7 @@ No staging environment exists. Other differences (host, DB, Cloudflare) are outs
 
 ### Release and rollback
 - **How a release reaches production, the process manager, the `cloudflared` setup, where logs go, DB backups (`pg_dump` off-machine, test-restored; planned in `PROJECT_PLAN.md` § 8), and rollback:** all `UNKNOWN — needs human confirmation`, tracked in **[T-006](../tasks/T-006.md)**.
-- **Owner decision (2026-11-17, `tasks/T-001.md`): no production deploy until T-006 lands.** T-006 depends on **T-010** (backup and restore) and **T-011** (roles and I9).
+- **Owner decision (2026-11-17, `tasks/T-001.md`): no production deploy until T-006 lands.** T-006 depends on **T-010** (backup and restore), **T-011** (roles and I9) and **T-016** (rate limiting for login, registration and uploads, added by T-015).
 - **Database changes (decided in T-005, [ADR 0002](./decisions/0002-database-migrations.md)):**
   - Migrations are forward-only. **The default rollback is the app, never the database.** Migrations follow expand-then-contract, so the previous release runs on the new schema.
   - Deploy order: `db:migrate`, which takes a full backup first (T-010), then `db:seed`, then restart the app.

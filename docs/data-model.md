@@ -1,6 +1,6 @@
 # Data Model — Glucoscope
 
-> **Status: descriptive.** Schema v1 (T-013, 2026-12-02) created seven tables: `roles`, `users`, `glucose_readings`, `event_types`, `events`, `site_settings` (migration `0001`) and `session` (`0002`), plus `schema_migrations`, which the runner creates. No application code reads or writes them yet. The caregiver, comment and support tables are deferred (§ 4).
+> **Status: descriptive.** Schema v1 (T-013, 2026-12-02) created seven tables: `roles`, `users`, `glucose_readings`, `event_types`, `events`, `site_settings` (migration `0001`) and `session` (`0002`), plus `schema_migrations`, which the runner creates. Since T-015, application code reads and writes `users`, `roles`, `site_settings` and `session`; no code touches the health tables yet. The caregiver, comment and support tables are deferred (§ 4).
 
 ## 1. Datastore
 
@@ -125,7 +125,7 @@ One row, `id = 1` (`CHECK (id = 1)`).
 | `expire` | `timestamp(6)` | `NOT NULL`; index `IDX_session_expire` |
 - **Credential store:** `sid` is a bearer credential. `expire` is `timestamp without time zone`, the one exception to the `timestamptz` rule (ADR 0002 § 9, mandated by the library).
 - `session` has **no foreign key to `users`**: deleting or deactivating a user does not end their sessions. Auth must check `users.is_active` on every request, or purge sessions by user. `expire` is converted by the library using the connection's time zone, so auth should pin session connections to UTC and test it.
-- **UNVERIFIED:** the DDL follows the wip schema, because `connect-pg-simple` is not installed. The auth task must compare it with the library's `table.sql` and fix any difference with a **new** migration (never edit `0002`), and keep `createTableIfMissing` off.
+- **Verified (T-015, § 7):** the DDL matches the installed library's `table.sql`; `createTableIfMissing` is off. The store uses its own pool pinned to UTC (`options: -c TimeZone=UTC`), tested. With `rolling: true`, every signed-in request updates the indexed `expire` column (not a HOT update); churn and bloat are left to autovacuum and pruning at this scale. Anonymous rows (a flash for a signed-out visitor) are bounded only by pruning until T-016.
 
 #### Foreign keys, deletes and seed
 - `ON DELETE`: `users.role_id` RESTRICT; `events.event_type_id` RESTRICT; `events.user_id` and `glucose_readings.user_id` CASCADE (deleting an account removes its health data; backups keep it until rotated, § 5). Every foreign key column leads an index.
@@ -136,6 +136,8 @@ One row, `id = 1` (`CHECK (id = 1)`).
 The library `connect-pg-simple` is decided but not installed; its table exists (above).
 
 ## 3. Query access rules (in code today)
+
+- **Auth queries (T-015), all parameterised:** `loadUser`: `SELECT u.id, u.display_name, u.email, r.name AS role, u.is_active FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1` (never `password_hash`); login lookup: `SELECT id, password_hash, is_active FROM users WHERE lower(email) = lower($1)` (uses `users_email_lower_key`); insert: `INSERT INTO users (email, password_hash, display_name, role_id) VALUES ($1, $2, $3, (SELECT id FROM roles WHERE name = 'user')) RETURNING id` (a missing role fails with `23502`); `SELECT registration_open FROM site_settings WHERE id = 1` (a missing row is an error, so registration fails closed). Errors on `users` writes are rethrown with only the code and constraint name (I9).
 
 - All SQL goes through `query(text, params?)` in `src/models/db.js`, which passes it to `pool.query`.
 - **Values must be passed as `$1`-style parameters, never concatenated into SQL text** (`db.js:23`; `contracts.md` § 9 I4). The runner and seeder follow the same rule (`schema_migrations` inserts use `$1`–`$3`); migration and seed files are SQL text run as written.
@@ -157,7 +159,7 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
 
 ## 5. PII and health-data classification
 
-- **The schema holds no personal data yet** (only the seeded roles, event types and settings). The columns below are classified now; no application code writes them. Classes: `users.email`, `display_name`, `timezone` = PII; `users.password_hash` and `session.sid`/`sess` = credentials; `glucose_readings` and `events` = sensitive health data; `roles`, `event_types`, `site_settings` = not personal. Test rows must be synthetic: PostgreSQL error text repeats values (§ 5, I9).
+- **Accounts exist since T-015** (`users` rows hold PII and a credential). `session.sess` is classed as a credential and holds only `cookie`, `userId` (a pseudonymous key to PII) and `flash` (fixed non-personal copy). The columns below are classified: Classes: `users.email`, `display_name`, `timezone` = PII; `users.password_hash` and `session.sid`/`sess` = credentials; `glucose_readings` and `events` = sensitive health data; `roles`, `event_types`, `site_settings` = not personal. Test rows must be synthetic: PostgreSQL error text repeats values (§ 5, I9).
 - Glucose readings and manual events (tables exist) and planned day comments are **health data**, classified **sensitive** (see `architecture.md` § 2, owned by the Architect). Planned rule: admins never read them (`PROJECT_PLAN.md` § 3).
 - Account data (email, display name, password hash) is PII or credentials; the upload-secret hash is planned (B4).
 - **Backup files** (ADR 0002 § 6, planned and built in T-010) hold every table, so they hold all PII, credentials and health data. They are classified **sensitive** and stored as follows:
@@ -219,7 +221,9 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
 
 ## 7. Verification
 
-**T-013 (2026-12-02):** § 2 was written from `database/migrations/0001_initial_schema.sql`, `0002_session_table.sql` and `database/seed.sql`, and checked by `test-db/schema.test.js` (exact table list, constraint and `ON DELETE` rules read from the catalogs, FK indexes, `timestamptz`, no secret-named columns) and `test-db/seed-real.test.js` (exact seed rows, idempotence, the delete-all edge). The `session` DDL is **not** verified against `connect-pg-simple` (not installed). `npm run test:db` passed against the `glucoscope_test` database on `postgres:17.11`.
+**T-015 (2026-12-02):** the `session` DDL was compared with the installed `connect-pg-simple` 10.0.0 `table.sql` through the catalogs (columns, types, nullability, `session_pkey`, `IDX_session_expire`) in a scratch schema: **identical** (`sid` `varchar` NOT NULL, `sess` `json` NOT NULL, `expire` `timestamp(6)` NOT NULL; primary key `session_pkey`; index `IDX_session_expire`). The only difference is the library's `WITH (OIDS=FALSE)` clause, which PostgreSQL 17 rejects, so `0002` correctly omits it. No new migration is needed. Not kept as a permanent test (owner's cut); `test-db/schema.test.js` guards our table.
+
+**T-013 (2026-12-02):** § 2 was written from `database/migrations/0001_initial_schema.sql`, `0002_session_table.sql` and `database/seed.sql`, and checked by `test-db/schema.test.js` (exact table list, constraint and `ON DELETE` rules read from the catalogs, FK indexes, `timestamptz`, no secret-named columns) and `test-db/seed-real.test.js` (exact seed rows, idempotence, the delete-all edge). (Superseded for `session`: see the T-015 paragraph above.) `npm run test:db` passed against the `glucoscope_test` database on `postgres:17.11`.
 
 Checked against the current repository on 2026-12-02 (T-009):
 - *(Historical, T-009; superseded by the T-013 paragraph above.)* `database/` contains the migration runner, seed/reset CLIs, init scripts and `migrations/.gitkeep`; no application migration has landed yet. `seed.sql` and `seed-test.sql` are header comments only (owner call 1; rows are T-013).

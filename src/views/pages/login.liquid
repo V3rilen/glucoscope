@@ -1,0 +1,22 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>Sign in</h1>
+  {% if failed %}
+    <div class="error-summary" role="alert">
+      <p>{{ loginFailed }}</p>
+      <p><a href="/register">Create account</a></p>
+    </div>
+  {% endif %}
+  <form method="post" action="/login" class="form">
+    <div class="field">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="email" required value="{{ values.email }}"{% if failed %} aria-invalid="true"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required{% if failed %} aria-invalid="true"{% endif %}>
+    </div>
+    <button type="submit">Sign in</button>
+  </form>
+  <p>No account yet? <a href="/register">Create account</a></p>
+{% endblock %}

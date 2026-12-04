@@ -1,0 +1,9 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>Welcome, {{ account.displayName }}</h1>
+  <dl class="details">
+    <dt>Name</dt><dd>{{ account.displayName }}</dd>
+    <dt>Email</dt><dd>{{ account.email }}</dd>
+    <dt>Role</dt><dd>{{ account.role }}</dd>
+  </dl>
+{% endblock %}

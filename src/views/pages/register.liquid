@@ -1,0 +1,47 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>Create account</h1>
+  {% if closed %}
+    <p class="lead">{{ closed.message }} <a href="{{ closed.link.href }}">{{ closed.link.text }}</a></p>
+  {% else %}
+    {% assign hasErrors = false %}
+    {% if errors.email or errors.displayName or errors.password or errors.confirmPassword or duplicateEmail %}{% assign hasErrors = true %}{% endif %}
+    {% if hasErrors %}
+      <div class="error-summary" role="alert">
+        <p>Please fix the following:</p>
+        <ul>
+          {% if duplicateEmail %}<li>An account with this email already exists. <a href="/login">Sign in instead.</a></li>{% endif %}
+          {% if errors.email %}<li><a href="#email">{{ errors.email }}</a></li>{% endif %}
+          {% if errors.displayName %}<li><a href="#displayName">{{ errors.displayName }}</a></li>{% endif %}
+          {% if errors.password %}<li><a href="#password">{{ errors.password }}</a></li>{% endif %}
+          {% if errors.confirmPassword %}<li><a href="#confirmPassword">{{ errors.confirmPassword }}</a></li>{% endif %}
+        </ul>
+      </div>
+    {% endif %}
+    <form method="post" action="/register" class="form">
+      <div class="field">
+        <label for="email">Email</label>
+        {% render 'field-error', id: 'email-error', message: errors.email %}
+        {% if duplicateEmail %}<p class="field-error" id="email-error">An account with this email already exists. <a href="/login">Sign in instead.</a></p>{% endif %}
+        <input id="email" name="email" type="email" autocomplete="email" required value="{{ values.email }}"{% if errors.email or duplicateEmail %} aria-invalid="true" aria-describedby="email-error"{% endif %}>
+      </div>
+      <div class="field">
+        <label for="displayName">Display name</label>
+        {% render 'field-error', id: 'displayName-error', message: errors.displayName %}
+        <input id="displayName" name="displayName" type="text" autocomplete="name" required maxlength="100" value="{{ values.displayName }}"{% if errors.displayName %} aria-invalid="true" aria-describedby="displayName-error"{% endif %}>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <p class="hint" id="password-rule">{{ passwordRule }}</p>
+        <input id="password" name="password" type="password" autocomplete="new-password" required aria-describedby="password-rule"{% if errors.password %} aria-invalid="true"{% endif %}>
+      </div>
+      <div class="field">
+        <label for="confirmPassword">Confirm password</label>
+        {% render 'field-error', id: 'confirmPassword-error', message: errors.confirmPassword %}
+        <input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" required{% if errors.confirmPassword %} aria-invalid="true" aria-describedby="confirmPassword-error"{% endif %}>
+      </div>
+      <button type="submit">Create account</button>
+    </form>
+    <p>Already have an account? <a href="/login">Sign in</a></p>
+  {% endif %}
+{% endblock %}

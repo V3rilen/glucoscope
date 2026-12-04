@@ -1,0 +1,5 @@
+{% if flash and flash.size > 0 %}
+  {% for item in flash %}
+    <p class="flash flash--{{ item.type }}" role="{% if item.type == 'error' %}alert{% else %}status{% endif %}">{{ item.message }}</p>
+  {% endfor %}
+{% endif %}
