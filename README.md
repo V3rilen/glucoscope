@@ -38,7 +38,7 @@ If the database is down at startup, the app retries 10 times and then exits 1; `
 Create an account at `/register`. There is no admin sign-up: make the first admin by promoting an existing account (the role takes effect on the next page load):
 
 ```
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v email='you@example.com' <<'SQL'
+docker compose exec -T db psql -U glucoscope_app -d glucoscope -v ON_ERROR_STOP=1 -v email='you@example.com' <<'SQL'
 UPDATE users SET role_id = (SELECT id FROM roles WHERE name = 'admin')
 WHERE lower(email) = lower(:'email') RETURNING id, email;
 SQL
@@ -47,10 +47,20 @@ SQL
 Expect `UPDATE 1`; `UPDATE 0` means no account has that email. Use `'clinician'` or `'user'` instead of `'admin'` for the other roles. Close or reopen registration:
 
 ```
-psql "$DATABASE_URL" -c "UPDATE site_settings SET registration_open = false WHERE id = 1"
+docker compose exec db psql -U glucoscope_app -d glucoscope -c "UPDATE site_settings SET registration_open = false WHERE id = 1"
 ```
 
 (use `true` to reopen).
+
+### Test accounts
+
+One account for each role. The password is not listed here.
+
+| Role | Email |
+|---|---|
+| `admin` | `admin@example.com` |
+| `clinician` | `clinician@example.com` |
+| `user` | `user@example.com` |
 
 ### Known limitations
 
