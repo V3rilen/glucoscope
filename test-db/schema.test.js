@@ -51,7 +51,7 @@ const addType = async (name = "Probe") => (await client.query("INSERT INTO event
 test("AC1 migrations create exactly the seven tables, and a rerun applies nothing", async () => {
   const tables = (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
   assert.deepEqual(tables, TABLES);
-  assert.deepEqual(await historyVersions(client), [1, 2]);
+  assert.deepEqual(await historyVersions(client), [1, 2, 3]);
   assert.deepEqual(await applyMigrations(client, MIGRATIONS), [], "nothing pending on the second run");
   const invalid = await client.query("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid");
   assert.equal(invalid.rowCount, 0);
@@ -193,11 +193,11 @@ test("AC5 the updated_at trigger moves updated_at on every table that has the co
   }
 });
 
-test("AC6 times are timestamptz, no secret columns exist, and session has its key and index", async () => {
+test("AC6 times are timestamptz, the only secret column is users.upload_secret_hash, and session has its key and index", async () => {
   const naive = (await client.query("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND data_type = 'timestamp without time zone' ORDER BY 1, 2")).rows;
   assert.deepEqual(naive, [{ table_name: "session", column_name: "expire" }]);
   const secrets = await client.query("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND (column_name ILIKE '%secret%' OR column_name ILIKE '%api_key%' OR column_name ILIKE '%token%')");
-  assert.deepEqual(secrets.rows, []);
+  assert.deepEqual(secrets.rows, [{ table_name: "users", column_name: "upload_secret_hash" }]);
   const columns = (await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'session' ORDER BY 1")).rows.map((r) => r.column_name);
   assert.deepEqual(columns, ["expire", "sess", "sid"]);
   const pk = await client.query("SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] WHERE i.indrelid = 'public.session'::regclass AND i.indisprimary");
@@ -206,10 +206,25 @@ test("AC6 times are timestamptz, no secret columns exist, and session has its ke
   assert.equal(idx.rowCount, 1);
 });
 
-// Scoped to the two T-013 files: a later migration may legitimately need an extension (T-013 hand-off list).
-test("AC6 migrations 0001 and 0002 carry no transaction control, grants, role or extension DDL", async () => {
-  for (const name of ["0001_initial_schema.sql", "0002_session_table.sql"]) {
+// Scoped to the reviewed files: a later migration may legitimately need an extension (T-013 hand-off list).
+test("AC6 migrations 0001 to 0003 carry no transaction control, grants, role or extension DDL", async () => {
+  for (const name of ["0001_initial_schema.sql", "0002_session_table.sql", "0003_upload_secret.sql"]) {
     const sql = (await fs.readFile(path.join(MIGRATIONS, name), "utf8")).replace(/--[^\n]*/g, " ");
     assert.doesNotMatch(sql, /^\s*(BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\s*;|\b(GRANT|REVOKE|CONCURRENTLY|CREATE\s+(ROLE|EXTENSION))\b|OWNER\s+TO/im, name);
   }
+});
+
+test("T-018 upload_secret_hash: hex-64 CHECK and a partial unique index", async () => {
+  await client.query("BEGIN");
+  const roleId = await addRole();
+  const good = "a".repeat(64);
+  assert.equal(await failUser(roleId, { upload_secret_hash: "A".repeat(64) }, true), "23514 users_upload_secret_hash_format");
+  assert.equal(await failUser(roleId, { upload_secret_hash: "a".repeat(63) }, true), "23514 users_upload_secret_hash_format");
+  await addUser(roleId, "s1@example.test", { upload_secret_hash: good });
+  await addUser(roleId, "s2@example.test"); // NULLs never clash
+  await addUser(roleId, "s3@example.test");
+  assert.equal(await failUser(roleId, { upload_secret_hash: good }, true), "23505 users_upload_secret_hash_key");
+  const idx = await client.query("SELECT indexdef FROM pg_indexes WHERE indexname = 'users_upload_secret_hash_key'");
+  assert.match(idx.rows[0].indexdef, /UNIQUE INDEX .* WHERE \(upload_secret_hash IS NOT NULL\)/);
+  await client.query("ROLLBACK");
 });

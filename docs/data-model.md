@@ -1,6 +1,6 @@
 # Data Model — Glucoscope
 
-> **Status: descriptive.** Schema v1 (T-013, 2026-12-02) created seven tables: `roles`, `users`, `glucose_readings`, `event_types`, `events`, `site_settings` (migration `0001`) and `session` (`0002`), plus `schema_migrations`, which the runner creates. Since T-015, application code reads and writes `users`, `roles`, `site_settings` and `session`; no code touches the health tables yet. The caregiver, comment and support tables are deferred (§ 4).
+> **Status: descriptive.** Schema v1 (T-013, 2026-12-02) created seven tables: `roles`, `users`, `glucose_readings`, `event_types`, `events`, `site_settings` (migration `0001`) and `session` (`0002`), plus `schema_migrations`, which the runner creates. Migration `0003` (T-018) adds `users.upload_secret_hash`. Since T-015, application code reads and writes `users`, `roles`, `site_settings` and `session`; since T-018 the xDrip+ upload inserts into `glucose_readings`. Nothing reads the health tables yet. The caregiver, comment and support tables are deferred (§ 4).
 
 ## 1. Datastore
 
@@ -59,8 +59,10 @@ Created by `database/migrations/0001_initial_schema.sql` and `0002_session_table
 | `target_low`, `target_high` | `integer` | nullable; 40–300 and 40–400; both set or both NULL; `low < high`. Both NULL means use the site defaults. |
 | `is_active` | `boolean` | `NOT NULL DEFAULT true` |
 | `created_at`, `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()`; `updated_at` kept by trigger |
-- Indexes: unique on `lower(email)` (**consumer rule:** look accounts up with `WHERE lower(email) = lower($1)`); `users_role_id_idx (role_id)`.
-- **PII** (`email`, `display_name`, `timezone`) and a **credential** (`password_hash`). There is **no `upload_secret_hash`**: it is held back until the B4 threat model (`architecture.md` § 2) and will be added as a nullable column by its own migration.
+| `upload_secret_hash` (`0003`, T-018) | `text` | nullable; `users_upload_secret_hash_format CHECK (~ '^[0-9a-f]{64}$')`; the SHA-256 hex of the lowercase hex SHA-1 xDrip+ sends (ADR 0004). NULL = no upload secret |
+- Indexes: unique on `lower(email)` (**consumer rule:** look accounts up with `WHERE lower(email) = lower($1)`); `users_role_id_idx (role_id)`; `users_upload_secret_hash_key`, unique on `upload_secret_hash` `WHERE upload_secret_hash IS NOT NULL` (the upload lookup).
+- **PII** (`email`, `display_name`, `timezone`) and two **credentials** (`password_hash`, `upload_secret_hash`). `upload_secret_hash` never leaves `src/models/uploadSecretModel.js`.
+- **`updated_at` is the upload-secret form's version** (T-018): any `UPDATE users` makes an open `/account` form stale, so its Create/Replace press gets a 409 (never data loss). Removing the `users_set_updated_at` trigger breaks that guard.
 - No default role: registration must name one.
 
 #### `glucose_readings`
@@ -77,7 +79,7 @@ Created by `database/migrations/0001_initial_schema.sql` and `0002_session_table
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` (upload time) |
 - Indexes: **partial unique** `glucose_readings_cgm_unique (user_id, reading_time) WHERE source = 'cgm'`; plain `glucose_readings_user_time_idx (user_id, reading_time DESC)` for range scans over every reading.
 - **Consumer rule for the xDrip upload:** `INSERT … ON CONFLICT (user_id, reading_time) WHERE source = 'cgm' DO NOTHING`. The `WHERE` must match the index predicate **as the literal `source = 'cgm'`**: a bound parameter (`source = $3`) fails with "no unique or exclusion constraint matching the ON CONFLICT specification". Manual readings are not restricted: two manual readings, or a manual and a CGM reading, may share an instant.
-- **Sensitive health data.** Admins never read it (`contracts.md` § 9 I8); the schema cannot enforce that, so authorization code must. Bucket by local day in queries with `AT TIME ZONE users.timezone`; never store local times. Keyset pagination must tie-break on `id` (`(reading_time, id)`), because manual readings can share an instant. `direction` (≤ 32 chars) and `device` (≤ 100) are bounded by CHECKs; `noise` has no range. The xDrip upload must validate all three at the boundary (they are phone-supplied).
+- **Sensitive health data.** Admins never read it (`contracts.md` § 9 I8); the schema cannot enforce that, so authorization code must. Bucket by local day in queries with `AT TIME ZONE users.timezone`; never store local times. Keyset pagination must tie-break on `id` (`(reading_time, id)`), because manual readings can share an instant. `direction` (≤ 32 chars) and `device` (≤ 100) are bounded by CHECKs; `noise` has no range. The xDrip upload validates all three at the boundary (`src/lib/xdripEntries.js`, T-018): `noise` 0–9, and an invalid value becomes NULL.
 
 #### `event_types`
 | Column | Type | Constraints |
@@ -139,6 +141,8 @@ The library `connect-pg-simple` is decided but not installed; its table exists (
 
 - **Auth queries (T-015), all parameterised:** `loadUser`: `SELECT u.id, u.display_name, u.email, r.name AS role, u.is_active FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1` (never `password_hash`); login lookup: `SELECT id, password_hash, is_active FROM users WHERE lower(email) = lower($1)` (uses `users_email_lower_key`); insert: `INSERT INTO users (email, password_hash, display_name, role_id) VALUES ($1, $2, $3, (SELECT id FROM roles WHERE name = 'user')) RETURNING id` (a missing role fails with `23502`); `SELECT registration_open FROM site_settings WHERE id = 1` (a missing row is an error, so registration fails closed). Errors on `users` writes are rethrown with only the code and constraint name (I9).
 
+- **xDrip+ queries (T-018), all parameterised, errors rethrown code-only:** lookup `SELECT id FROM users WHERE upload_secret_hash = $1 AND is_active` (uses `users_upload_secret_hash_key`); `/account` state `SELECT upload_secret_hash IS NOT NULL AS has, (extract(epoch FROM updated_at) * 1000000)::bigint AS version FROM users WHERE id = $1`; replace `UPDATE users SET upload_secret_hash = $2 WHERE id = $1 AND is_active AND (extract(epoch FROM updated_at) * 1000000)::bigint = $3 RETURNING id` (0 rows = stale); insert `INSERT INTO glucose_readings (user_id, reading_time, mgdl, source, direction, device, noise) SELECT $1::int, timestamptz 'epoch' + t * interval '1 millisecond', m, 'cgm', d, dv, n FROM unnest($2::bigint[], $3::int[], $4::text[], $5::text[], $6::int[]) AS x(t, m, d, dv, n) ON CONFLICT (user_id, reading_time) WHERE source = 'cgm' DO NOTHING`. Rows are sorted by time before the insert so overlapping uploads lock in the same order. `reading_time` keeps xDrip+'s `date` to the millisecond.
+
 - All SQL goes through `query(text, params?)` in `src/models/db.js`, which passes it to `pool.query`.
 - **Values must be passed as `$1`-style parameters, never concatenated into SQL text** (`db.js:23`; `contracts.md` § 9 I4). The runner and seeder follow the same rule (`schema_migrations` inserts use `$1`–`$3`); migration and seed files are SQL text run as written.
 - `query` lets errors propagate, so they reach the global error handler and render a 500 page. Model functions may catch errors and return consistent empty results where that is the right behaviour; this pattern is allowed by the course rubric and recorded in `PROJECT_PLAN.md` § 9.
@@ -159,9 +163,9 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
 
 ## 5. PII and health-data classification
 
-- **Accounts exist since T-015** (`users` rows hold PII and a credential). `session.sess` is classed as a credential and holds only `cookie`, `userId` (a pseudonymous key to PII) and `flash` (fixed non-personal copy). The columns below are classified: Classes: `users.email`, `display_name`, `timezone` = PII; `users.password_hash` and `session.sid`/`sess` = credentials; `glucose_readings` and `events` = sensitive health data; `roles`, `event_types`, `site_settings` = not personal. Test rows must be synthetic: PostgreSQL error text repeats values (§ 5, I9).
+- **Accounts exist since T-015** (`users` rows hold PII and a credential). `session.sess` is classed as a credential and holds only `cookie`, `userId` (a pseudonymous key to PII) and `flash` (fixed non-personal copy). The columns below are classified: Classes: `users.email`, `display_name`, `timezone` = PII; `users.password_hash`, `users.upload_secret_hash` and `session.sid`/`sess` = credentials; `glucose_readings` and `events` = sensitive health data; `roles`, `event_types`, `site_settings` = not personal. Test rows must be synthetic: PostgreSQL error text repeats values (§ 5, I9).
 - Glucose readings and manual events (tables exist) and planned day comments are **health data**, classified **sensitive** (see `architecture.md` § 2, owned by the Architect). Planned rule: admins never read them (`PROJECT_PLAN.md` § 3).
-- Account data (email, display name, password hash) is PII or credentials; the upload-secret hash is planned (B4).
+- Account data (email, display name, password hash) is PII or credentials; `users.upload_secret_hash` (T-018) is a credential. The plain upload secret is never stored.
 - **Backup files** (ADR 0002 § 6, planned and built in T-010) hold every table, so they hold all PII, credentials and health data. They are classified **sensitive** and stored as follows:
   - **Location:** `BACKUP_DIR`, outside the repo and not under `/tmp`. The directory has mode 700.
   - **Files:** mode 600, never logged.
