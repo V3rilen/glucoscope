@@ -6,4 +6,23 @@
     <dt>Email</dt><dd>{{ account.email }}</dd>
     <dt>Role</dt><dd>{{ account.role }}</dd>
   </dl>
+
+  <h2>xDrip+ uploads</h2>
+  {% if upload.has %}
+    <p>Status: an upload secret is active.</p>
+    <details>
+      <summary>Replace upload secret</summary>
+      <p id="replace-hint" class="hint">Replacing it stops uploads until you enter the new address in xDrip+.</p>
+      <form method="post" action="/account/upload-secret">
+        <input type="hidden" name="version" value="{{ upload.version }}">
+        <button type="submit" aria-describedby="replace-hint">Yes, replace it</button>
+      </form>
+    </details>
+  {% else %}
+    <p>Status: not set up. Create an upload secret so xDrip+ on your phone can send readings to Glucoscope.</p>
+    <form method="post" action="/account/upload-secret">
+      <input type="hidden" name="version" value="{{ upload.version }}">
+      <button type="submit">Create upload secret</button>
+    </form>
+  {% endif %}
 {% endblock %}

@@ -2,6 +2,7 @@ import path from 'node:path';
 import express from 'express';
 import { Liquid } from 'liquidjs';
 import routes from './routes/index.js';
+import apiRoutes from './routes/api.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
 import { readSessionSecret } from './config.js';
 import { createSession } from './middleware/session.js';
@@ -34,6 +35,11 @@ app.locals.siteName = 'Glucoscope';
 if (isProduction) app.set('trust proxy', 1);
 
 app.use(express.static(path.join(rootDir, 'public')));
+
+// The xDrip+ API sits above the form parser and the session: it authenticates by header only
+// and handles its own errors as JSON (contracts.md § 2, ADR 0004).
+app.use('/api/v1', apiRoutes);
+
 app.use(express.urlencoded({ extended: false }));
 
 // Pages can contain health data, so Cloudflare and browsers must not store them.

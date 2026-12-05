@@ -22,6 +22,7 @@ One file per significant decision: one that shapes the stack, the architecture, 
 | [0001](./0001-foundational-stack.md) | Foundational stack | accepted |
 | [0002](./0002-database-migrations.md) | Database migrations, seed data, backups and test database | accepted |
 | [0003](./0003-csrf-samesite-only.md) | CSRF protection through `SameSite=Lax` only (no tokens) | accepted |
+| [0004](./0004-xdrip-upload-secret.md) | xDrip+ upload secret: stored as SHA-256 of SHA-1, header-only API above the session | accepted |
 
 ---
 

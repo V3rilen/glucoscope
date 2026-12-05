@@ -8,7 +8,7 @@
 
 ## 1. Routes and endpoints
 
-Every request goes through the middleware chain in § 2 in order. Application routes live in `src/routes/index.js` (R1, R2) and the routers it mounts, `src/routes/auth.js` and `src/routes/account.js` (R6–R11, T-015). Guards: `requireLogin` and `requireGuest` (`src/middleware/auth.js`). `requireRole` is [T-017](../tasks/T-017.md).
+Every request goes through the middleware chain in § 2 in order. Application routes live in `src/routes/index.js` (R1, R2) and the routers it mounts, `src/routes/auth.js` and `src/routes/account.js` (R6–R12, T-015 and T-018). The xDrip+ API (R13, R14, T-018) is `src/routes/api.js`, mounted by `src/app.js` at `/api/v1` above the form parser and the session (§ 2 M5a). Guards: `requireLogin` and `requireGuest` (`src/middleware/auth.js`). `requireRole` is [T-017](../tasks/T-017.md).
 
 | # | Method | Path | Auth | Handler | Success response | Other responses |
 |---|---|---|---|---|---|---|
@@ -22,7 +22,12 @@ Every request goes through the middleware chain in § 2 in order. Application ro
 | R8 | `GET` | `/login` | `requireGuest` | `showLogin` | `200` form. Creates no session row | signed in → `302` `/account` |
 | R9 | `POST` | `/login` | `requireGuest` | `login` | right password: regenerate, `303` `/account` | any failure (wrong password, unknown email, inactive account, missing field) → `401`, one message, byte-identical bodies |
 | R10 | `POST` | `/logout` | `requireLogin` | `logout` | regenerate (old row deleted), flash "You have signed out.", `303` `/login`. No `GET /logout` (404) | signed out → `303` `/login`, no flash, no session row |
-| R11 | `GET` (and `HEAD`) | `/account` | `requireLogin` | `showAccount`, `src/controllers/accountController.js` | `200`: "Welcome, {display name}", name, email, role | signed out → `302` `/login` with the info flash "Please sign in to see that page."; `HEAD` → `303`, no flash |
+| R11 | `GET` (and `HEAD`) | `/account` | `requireLogin` | `showAccount`, `src/controllers/accountController.js` | `200`: "Welcome, {display name}", name, email, role, and the "xDrip+ uploads" section (§ 4): Create, or Replace behind a `<details>` confirm step. Never contains the secret | signed out → `302` `/login` with the info flash "Please sign in to see that page."; `HEAD` → `303`, no flash |
+| R12 | `POST` | `/account/upload-secret` | `requireLogin` | `createUploadSecret` | the hidden `version` (users.`updated_at` in µs, a string) matches → a new secret replaces any old one; `200` `pages/upload-secret` shows the address once (never in `sess`, a flash or a redirect) | stale or non-numeric `version` (reload, double tap, old tab) → `409` `pages/upload-secret-used`, nothing changed; signed out → `303` `/login`. Not idempotent on purpose |
+| R13 | `POST` | `/api/v1/entries` | `api-secret` header (I12), never the cookie | `requireUploadSecret` → `express.json({ limit: '1mb' })` → `postEntries`, `src/controllers/apiController.js` | `200` `{"inserted":n,"duplicates":d,"skipped":s}`. Idempotent (`ON CONFLICT DO NOTHING`) | § 3.4 |
+| R14 | any | any other method or path under `/api/v1` (including `GET`, `HEAD`, `OPTIONS /api/v1/entries`) | none | `apiNotFound` | n/a | `404` `{"error":"not found"}`; logs method and path only, never the query string |
+
+**R12–R14 (T-018) guarded by:** `test-db/xdrip.test.js`.
 
 **Redirect codes (T-015):** every redirect after a `POST` is `303`; `requireLogin` on `GET` and `requireGuest` on `GET` use `302` (`requireGuest` on a non-`GET` uses `303`); `requireLogin` on any other method (including `HEAD`) uses `303` with no flash. **Guarded by:** `test-db/auth.test.js`, `test-db/authProduction.test.js`, `test/auth.test.js`.
 
@@ -49,16 +54,17 @@ From `src/app.js`. The order matters. Each layer applies only to requests that r
 | M3 | 26 | `app.locals.siteName = 'Glucoscope'` | Every template gets `siteName` | Layout `<title>`, header, footer, home page (§ 4) |
 | M4 | 30 | `trust proxy = 1`, **only when `NODE_ENV === 'production'`** | In production `req.ip`, `req.protocol` and `req.secure` come from the first proxy hop (Cloudflare or `cloudflared`). In any other environment they don't. | Nothing reads `req.ip`, `req.protocol` or `req.secure` today. Future secure cookies and rate limiting will depend on this. The comment at `src/app.js:28-29` describes that future need; **no sessions exist yet.** |
 | M5 | 32 | `express.static(public/)` | R3. Runs before M6 and M7. | Static files would start getting `no-store` if moved below M7 |
+| M5a | — | `app.use('/api/v1', apiRouter)` (T-018) | Above M6 and the session: the router sets `Cache-Control: private, no-store` first, checks the `api-secret` header **before** any body is parsed, runs `express.json` on `POST /entries` only, answers every other `/api/v1` request with a JSON 404, and handles its own errors as JSON (§ 3.4). M6, M7 and M7a–c never run for `/api/v1`, so no session is read or created and no `Set-Cookie` is sent | Moving it below M6 lets anyone make the server parse form bodies before auth; below M7a lets a cookie reach the API (I11 (4), I12) |
 | M6 | 33 | `express.urlencoded({ extended: false })` | Parses `application/x-www-form-urlencoded` bodies into `req.body`, using Express 5 / body-parser defaults (100 kb limit). A body it rejects raises a 4xx error that goes **straight to the error handler, skipping M7**: oversized → 413, unsupported charset → 415, a `Content-Encoding` it can't decode (for example a body that claims gzip but isn't) → 400. With `extended: false` a merely odd body does not error. The error page still carries `no-store`, because `errorHandler` sets it (§ 3.3). | Future form handlers. No handler reads `req.body` today. |
 | M7 | 36–39 | sets `Cache-Control: private, no-store` | **Every response that reaches this point** (R1, R2, R4 and R5) carries `Cache-Control: private, no-store`, so neither Cloudflare nor browsers store pages that may contain health data. Errors raised before it (in M5 or M6) skip it; `errorHandler` sets the same header on every error page, so I3 holds anyway (§ 3.3). | Health data could be cached by Cloudflare or a shared browser. Security invariant (§ 9 I3). |
 | M7a | — | `session` (`express-session` + `connect-pg-simple`, cookie `glucoscope.sid`) | After M7, **after** M5 so assets never touch the store. `httpOnly`, explicit `SameSite=Lax`, `Secure` in production (needs M4), `maxAge` 7 days, `rolling`, `saveUninitialized: false`, `resave: false`. `sess` keys are a subset of `cookie`, `userId`, `flash` | Sessions, sign-in, § 9 |
 | M7b | — | `loadUser` | Skipped when `req.session.userId` is absent (no query). Otherwise one primary-key lookup (never `password_hash`); a missing or inactive user **regenerates** the session (never `destroy`) and continues signed out. Sets `req.user` and `res.locals.currentUser` | Every guard, the header |
 | M7c | — | `flash` | `req.flash(type, message)` (`success`, `info`, `error`; fixed copy only). Wraps `res.render`: moves the queue to `res.locals.flash` on the next render, except for `HEAD`, an empty queue, or `statusCode >= 400` | Feedback across redirects |
-| M8 | 41 | `app.use(routes)` | Mounts R1, R2 and R6–R11 | — |
+| M8 | 41 | `app.use(routes)` | Mounts R1, R2 and R6–R12 | — |
 | M9 | 43 | `notFound` | Turns any request that reaches it into a 404 error | R5 |
 | M10 | 44 | `errorHandler` | Must be last, and must keep exactly **four** parameters (`src/middleware/errorHandler.js:13-14`). Express recognizes an error handler by its arity. | With 3 parameters Express treats it as normal middleware: errors would reach Express's default handler and could leak stack traces |
 
-Not present: no JSON body parser (`express.json`), no CSRF tokens (ADR 0003: `SameSite=Lax` only), no CORS, no `method-override`, no compression, security-header (CSP/HSTS), logging or rate-limit middleware (rate limiting is [T-016](../tasks/T-016.md)).
+Not present: no app-wide JSON body parser (`express.json` runs only on R13, after the secret check), no CSRF tokens (ADR 0003: `SameSite=Lax` only), no CORS, no `method-override`, no compression, security-header (CSP/HSTS), logging or rate-limit middleware (rate limiting is [T-016](../tasks/T-016.md)).
 
 **Guarded by:** `test/app.test.js` (M1 views root, by every page and error-page render; M2 on pages, `/health`, static files, 404s and parser errors; M3; M4 off; M5–M7 headers; M6 parser errors), `test/app.production.test.js` (M4 on), `test/errorHandler.test.js` (M10 arity). M1's production template cache can't be observed from a test and is not guarded. The "Not present" list is checked by review only.
 
@@ -68,10 +74,10 @@ Not present: no JSON body parser (`express.json`), no CSRF tokens (ADR 0003: `Sa
 `Content-Type: text/html; charset=utf-8`. The page is the `main` layout (§ 4) wrapping `pages/home`. Headers include `Cache-Control: private, no-store` (M7) and no `X-Powered-By` (M2).
 
 ### 3.2 `/health` (R2)
-`Content-Type: application/json; charset=utf-8`. Body `{"status":"ok"}` (200) or `{"status":"unavailable"}` (503). This is the only JSON response in the app.
+`Content-Type: application/json; charset=utf-8`. Body `{"status":"ok"}` (200) or `{"status":"unavailable"}` (503). With § 3.4, one of two JSON surfaces in the app.
 
 ### 3.3 Error responses (R5 and any thrown or rejected error) — `src/middleware/errorHandler.js`
-- **Always HTML.** It renders `pages/error` even for a JSON route such as `/health`. A future JSON API (§ 12) must add its own error handling or extend this one, and that would be a contract change.
+- **Always HTML.** It renders `pages/error` even for a JSON route such as `/health`. The `/api/v1` router has its own JSON handler (§ 3.4) and never forwards errors here.
 - **Status:** `err.status` if it is from 400 to 599, otherwise `500` (line 17).
 - **Logging:** only status ≥ 500 errors are logged, as the full error object via `console.error` (line 18).
 - **Already-started responses:** if `res.headersSent`, it delegates to Express's default handler (line 15).
@@ -88,6 +94,25 @@ Not present: no JSON body parser (`express.json`), no CSRF tokens (ADR 0003: `Sa
 
 **Invariant:** no internal detail (stack, SQL, error message) reaches the client in production. **Guarded by:** `test/app.production.test.js` (404 and 413 pages in production) and `test/errorHandler.test.js` (500 in production; status mapping, titles, messages, logging, `headersSent`, `Cache-Control`).
 
+### 3.4 xDrip+ API (R13, R14) — `src/routes/api.js`, `src/controllers/apiController.js` (T-018)
+Every reply is `application/json` with `Cache-Control: private, no-store`, no `Set-Cookie` and no `Access-Control-*` header.
+
+| Case | Status | Body |
+|---|---|---|
+| Stored | 200 | `{"inserted":n,"duplicates":d,"skipped":s}`; `inserted + duplicates + skipped` = entries received |
+| Missing, malformed, unknown or inactive secret | 401 | `{"error":"unauthorized"}` (one body for every case; a malformed header runs no query) |
+| Not a JSON content type; or JSON that is not an array or object | 400 | `{"error":"expected a JSON array of entries"}` |
+| `entity.parse.failed` (including a top-level scalar) | 400 | `{"error":"invalid JSON"}` |
+| `entity.too.large` (over 1 MB after inflation) | 413 | `{"error":"request too large"}` |
+| `charset.unsupported`, `encoding.unsupported` | 415 | `{"error":"unsupported content"}` |
+| Any other parser 4xx | that status | `{"error":"bad request"}` |
+| Any other method or path under `/api/v1` | 404 | `{"error":"not found"}` |
+| Anything else | 500 | `{"error":"server error"}` |
+
+**Entry rules** (`src/lib/xdripEntries.js` `parseEntries`): an array, or one object (wrapped). An entry is kept only if `type === "sgv"`, `sgv` is an integer 20–600 and `date` an integer epoch-ms from 2000-01-01 to now + 1 h; otherwise it counts as skipped. `direction` (1–32 chars), `device` (1–100 chars) and `noise` (integer 0–9) become NULL when invalid or containing `\u0000`. Kept readings are sorted by date; a repeated date keeps the last copy. Every stored value satisfies the table's CHECKs, so the phone can never make a batch fail. **Logging:** one line per upload, `xdrip upload user=<id> inserted=n duplicates=d skipped=s`; 5xx log `api error <code>` only; the 404 line has the path, never the query string. If headers were already sent, the handler destroys the socket.
+
+**Guarded by:** `test-db/xdrip.test.js`, `test/xdripEntries.test.js`.
+
 ## 4. View and template contracts
 
 Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/`, partials `src/views/partials/`, extension `.liquid`, `outputEscape: 'escape'`, and `cache` on only in production.
@@ -98,7 +123,8 @@ Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/
 | `src/views/pages/home.liquid` | page (`{% layout 'main' %}`) | `siteName` | `app.locals` |
 | `src/views/pages/error.liquid` | page | `status`, `title`, `message`, `stack` | `errorHandler` |
 | `src/views/pages/login.liquid`, `register.liquid` | pages | `values`, `failed`, `loginFailed` / `errors`, `values`, `duplicateEmail`, `closed`, `passwordRule` | `authController` |
-| `src/views/pages/account.liquid` | page | `account` (`req.user`: id, displayName, email, role) | `accountController` |
+| `src/views/pages/account.liquid` | page | `account` (`req.user`: id, displayName, email, role), `upload` (`{ has, version }` from `hasUploadSecret`) | `accountController` |
+| `src/views/pages/upload-secret.liquid`, `upload-secret-used.liquid` | pages (T-018) | `account`, `url` (the upload address, plain text in `<code class="secret">`, never in an `<a>` or the title) / none | `accountController.createUploadSecret` |
 | `src/views/partials/flash.liquid` | partial, first child of `<main>`, outside `{% block content %}` | `flash` (passed explicitly) | `main.liquid` |
 | `src/views/partials/field-error.liquid` | partial | `id`, `message` | `register.liquid` |
 | `src/views/partials/header.liquid` | partial, included with `{% render %}` | `siteName`, `currentUser` (both passed explicitly; must render when `currentUser` is unset, because an M6 parser error reaches the error handler before the session runs) | `main.liquid` |
@@ -110,7 +136,7 @@ Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/
 - `outputEscape: 'escape'` HTML-escapes every `{{ }}` output by default (§ 9 I2).
 - Page-level user-facing text: `<html lang="en">`; `<nav aria-label="Main">` with "Home" and, signed out, "Sign in" and "Create account"; signed in, the display name, "Account" and a "Sign out" `<button>` in a `POST` form (a future skip link must target `<main>`, not the `<h1>`); the footer disclaimer "*{{ siteName }} displays glucose data for information only and is not a medical device.*" (`footer.liquid:3`).
 
-**CSS class coupling** (`public/css/styles.css` ↔ templates): `container` (`main.container`, header, footer), `site-header`, `site-header__inner`, `site-header__brand`, `site-footer`, `lead`, `error-stack`, `flash`, `flash--success|info|error`, `error-summary`, `form`, `field`, `field-error`, `hint`, `link-button`, `details`, `site-header__form`. Renaming one on either side silently drops its styling.
+**CSS class coupling** (`public/css/styles.css` ↔ templates): `container` (`main.container`, header, footer), `site-header`, `site-header__inner`, `site-header__brand`, `site-footer`, `lead`, `error-stack`, `flash`, `flash--success|info|error`, `error-summary`, `form`, `field`, `field-error`, `hint`, `link-button`, `details`, `site-header__form`, `secret`. Renaming one on either side silently drops its styling.
 
 **Guarded by:** `test-db/auth.test.js` (header, nav, form accessibility attributes, flash placement and roles); `test/app.test.js` (the layout title, `lang`, stylesheet link, brand and nav links, footer disclaimer and home heading; the error page's title, heading, message and "Back to home" link). The CSS class coupling is checked by review only.
 
@@ -127,6 +153,11 @@ Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/
 | `src/middleware/loadUser.js`, `flash.js`, `auth.js` | `loadUser`, `flash`, `requireLogin`, `requireGuest` | M7b, M7c, R6–R11 guards | `src/app.js`, routers |
 | `src/middleware/validation/auth.js` | `registerRules`, `loginRules`, `readResult(req)`, `COPY` | express-validator chains; passwords 8 to 72 **bytes** | `authController` |
 | `src/models/userModel.js` | `createUser({ email, password, displayName })` → id, `verifyLogin(email, password)` → `{ id }` or `null`, `DUMMY_HASH`, `DuplicateEmailError` | bcryptjs cost 12, async only. `password_hash` never leaves this file. Re-checks the 72-byte limit (bcryptjs truncates silently). `users` write errors are rethrown with only the code and constraint (I9) | `authController` |
+| `src/models/uploadSecretModel.js` (T-018) | `hashForStorage(sha1hex)`, `findUserByUploadSecret(sha1hex)` → `{ id }` or `null`, `hasUploadSecret(userId)` → `{ has, version }`, `replaceUploadSecret(userId, version)` → plain secret or `null` (stale) | `upload_secret_hash` never leaves this file. Stored value = SHA-256 hex of the lowercase hex SHA-1 xDrip+ sends. Secret = 16 random bytes as 32 hex chars. Errors rethrown with the code only (I9). `version` = `users.updated_at` in µs, a string | `uploadAuth`, `accountController` |
+| `src/models/readingModel.js` (T-018) | `insertCgmReadings(userId, readings)` → rows inserted | One `unnest` insert with `ON CONFLICT (user_id, reading_time) WHERE source = 'cgm' DO NOTHING`; empty input runs no query; errors rethrown with the code only | `apiController` |
+| `src/lib/xdripEntries.js` (T-018) | `parseEntries(body, now?)` → `{ readings, skipped, repeats }`, `NotEntriesError` | Pure; § 3.4 entry rules | `apiController` |
+| `src/middleware/uploadAuth.js` (T-018) | `requireUploadSecret` | Reads only the `api-secret` header; sets `req.uploader = { id }` | `src/routes/api.js` |
+| `src/controllers/apiController.js` (T-018) | `postEntries`, `apiNotFound`, `apiErrorHandler(err, req, res, next)` | § 3.4. `apiErrorHandler` **must keep 4 parameters** | `src/routes/api.js` |
 | `src/models/siteSettingsModel.js` | `isRegistrationOpen()` | A missing `site_settings` row throws, so registration fails closed | `authController` |
 | `src/controllers/homeController.js` | `showHome(req, res)` | Renders `pages/home` | `src/routes/index.js:6` |
 | | `showHealth(req, res)` → `Promise<void>` | Async. Awaits `checkConnection()`, which never rejects. | `src/routes/index.js:7` |
@@ -162,7 +193,7 @@ Configured at `src/app.js:11-18`: root `src/views/`, layouts `src/views/layouts/
 
 ## 6. Data contracts
 
-PostgreSQL is the only datastore, reached through `src/models/db.js` and operator CLIs in `database/`. `database/migrations/` holds `0001_initial_schema.sql` (`roles`, `users`, `glucose_readings`, `event_types`, `events`, `site_settings`, plus the `set_updated_at()` and `is_valid_timezone()` functions) and `0002_session_table.sql` (`session`); `schema_migrations` is created at runtime by `ensureHistory()`. Every table, column, constraint and index is listed in `data-model.md` § 2, which is the inventory for them. `database/seed.sql` holds the default `roles`, the one `site_settings` row and the three starting `event_types`; it never writes `users` or `session`. The caregiver, comment and support tables are not built yet.
+PostgreSQL is the only datastore, reached through `src/models/db.js` and operator CLIs in `database/`. `database/migrations/` holds `0001_initial_schema.sql` (`roles`, `users`, `glucose_readings`, `event_types`, `events`, `site_settings`, plus the `set_updated_at()` and `is_valid_timezone()` functions) `0002_session_table.sql` (`session`) and `0003_upload_secret.sql` (`users.upload_secret_hash`, a credential, T-018); `schema_migrations` is created at runtime by `ensureHistory()`. Every table, column, constraint and index is listed in `data-model.md` § 2, which is the inventory for them. `database/seed.sql` holds the default `roles`, the one `site_settings` row and the three starting `event_types`; it never writes `users` or `session`. The caregiver, comment and support tables are not built yet.
 
 Pool configuration sets `connectionString`, `connectionTimeoutMillis: 5000` and `allowExitOnIdle: true`; `max` remains 10 and no explicit SSL is configured. `withClient(fn)` destroys clients after errors, open transactions or advisory locks. `waitForDatabase()` retries transient failures and fails fast on permanent connection errors.
 
@@ -225,6 +256,7 @@ From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1
 | Infrastructure in the request path, not called by code | **Cloudflare**, the owner's decision in `PROJECT_PLAN.md` § 8. The app's only coupling is M4 (`trust proxy`) and M7 (`no-store`). How the origin is connected and its SSL mode are `UNKNOWN — needs human confirmation` (T-006). |
 | Events, queues, webhooks published or consumed | **None** (grep finds no emitter, queue or webhook code) |
 | Scheduled jobs and cron | **One internal timer (T-015):** `connect-pg-simple` prunes expired `session` rows every 15 minutes (`unref`'d; off under `NODE_ENV=test`); it has no entry point. **Anonymous `session` rows** exist for a signed-out visitor only when a flash is set: the `requireLogin` redirect, logout, and the `loadUser` regeneration. They are pruned after their 7-day lifetime and are unthrottled until [T-016](../tasks/T-016.md). No cron in the repo. DB backups (`pg_dump`) are planned in `PROJECT_PLAN.md` § 8 but do not exist (T-006). |
+| Inbound integrations (T-018) | **xDrip+** on the user's phone posts readings to R13 (Nightscout REST protocol, `api-secret` header). Failure: xDrip+ retries; resends are absorbed by `ON CONFLICT`. Not throttled until [T-016](../tasks/T-016.md) |
 | Outbound HTTP calls | **None** |
 
 ## 9. Cross-cutting invariants
@@ -240,12 +272,13 @@ From `node_modules/pg/lib/connection-parameters.js` and `defaults.js` (pg 8.23.1
 | I7 | No secret is committed. Secrets live only in `.env` (gitignored). | `.gitignore`, `.githooks/pre-commit`, `scripts/ci-checks.sh` | Credential leak | the secret scan in the pre-commit hook and CI (`scripts/test/test-pre-commit.sh`, `test-ci-checks.sh`) |
 | I8 | Glucose and other health data is never sent to an admin view (owner decision, `PROJECT_PLAN.md` § 3) | Planned. No data route exists yet. Enforcement (`requirePatientAccess`) is handed to the dashboard task; `requireRole` is T-017. | Privacy breach. Becomes a code-level contract when the first data route lands. | n/a until built |
 | I10 | Authentication and session rules (T-015): the role is chosen by the server at registration (the body is never read for it); `sess` keys are a subset of `cookie`, `userId`, `flash`; `password_hash` never leaves `userModel.js` (never logged, rendered, or put in `res.locals` or `sess`); flash messages are fixed literal strings (no request data, because `sess` is stored); `users` write errors are sanitised in the model; async bcryptjs only (no `hashSync`, `compareSync`, `genSaltSync`, `setRandomFallback`); a login failure gives one message and runs one `compare` even for an unknown email | `src/models/userModel.js`, `src/middleware/flash.js`, `src/controllers/authController.js` | Privilege escalation, credential and PII leaks, account enumeration | `test-db/auth.test.js`, `test/auth.test.js`. **Review only:** flash literals, no `*Sync` hashing |
-| I11 | CSRF without tokens (ADR 0003): (1) no change to application state on `GET` or `HEAD` and no `method-override` (the only `GET` session side effects: the rolling `expire` touch, writing or consuming a flash, the `loadUser` regeneration); (2) every `Set-Cookie` has an explicit `SameSite=Lax` (or `Strict`), never `None`; (3) no CORS and no `Access-Control-Allow-Credentials`; (4) future non-browser endpoints (`/api/v1/entries`) authenticate with a header secret, never the session cookie | `src/middleware/session.js`, routers | CSRF on a state-changing route | `test-db/auth.test.js` (GET allowlist walker with self-test, `SameSite` on every cookie source, no CORS headers, no `cors`/`method-override` dependency) |
+| I11 | CSRF without tokens (ADR 0003): (1) no change to application state on `GET` or `HEAD` and no `method-override` (the only `GET` session side effects: the rolling `expire` touch, writing or consuming a flash, the `loadUser` regeneration); (2) every `Set-Cookie` has an explicit `SameSite=Lax` (or `Strict`), never `None`; (3) no CORS and no `Access-Control-Allow-Credentials`; (4) non-browser endpoints (`/api/v1/entries`, T-018) authenticate with a header secret, never the session cookie (I12) | `src/middleware/session.js`, routers | CSRF on a state-changing route | `test-db/auth.test.js` (GET allowlist walker with self-test, `SameSite` on every cookie source, no CORS headers, no `cors`/`method-override` dependency) |
+| I12 | xDrip+ upload secret (T-018, ADR 0004): only `users.upload_secret_hash` (SHA-256 of the SHA-1) is stored; the plain secret is shown once in the R12 reply and never stored, logged, or put in `sess`, a flash, a URL other than the shown address, or `<title>`; `/api/v1` authenticates by the `api-secret` header only, is mounted above M6 and the session, checks the secret before parsing any body, and never logs the header, bodies, query strings or error messages | `src/models/uploadSecretModel.js`, `src/routes/api.js`, `src/app.js` | Upload rights leaked through a dump or logs; unauthenticated parsing cost; a cookie authenticating an upload | `test-db/xdrip.test.js` (AC2, AC8–AC11), `test-db/schema.test.js` (only allowed secret column) |
 | I9 | Database errors are logged as a label and the error code only: never `message`, `detail`, `hint`, the error object, `cause`, query text, row values, URLs or passwords. **Built** (T-009) for the migration, seed, reset and lock paths, every CLI's top-level error output, `withClient`, `waitForDatabase` and `server.js` startup, and (owner-approved 2026-12-02) the pool's idle-client listener and `checkConnection`. **Not yet:** `errorHandler` still logs full errors (T-011, which also makes I9 binding). | `database/lib/output.js`, `database/lib/migrator.js`, `database/lib/seeder.js`, `database/lib/lock.js`, `src/models/db.js`, `server.js` | Health data and emails echoed in PostgreSQL messages reach logs | sentinel tests (a value that must never appear, plus the code that must): `test-db/cli.test.js` (failing migration and failing reset, `22P02`; CLI `28P01`), `test-db/migrate.test.js` and `test-db/seed.test.js` (`22P02`), `test-db/withClient.test.js`, `test/db.test.js`, `test/output.test.js`, `test-db/server.test.js`, `test-db/startup.test.js`. **Review only:** the pool's idle-client listener (`db.js:19-21`; the pool instance is not exported, so no test can emit on it) and the lock-cleanup log line (`lock.js:21`). `errorHandler` → T-011 |
 
 ## 10. Absent today (recorded as fact so no one assumes otherwise)
 
-Accounts, sign-in and sessions exist since T-015 (R6–R11). There is no password reset, no email verification, no auth audit log, no role-gated page (T-017), no CSRF tokens (ADR 0003), **no rate limiting (login and register are unthrottled until [T-016](../tasks/T-016.md))**, no code that reads or writes the health tables, no input validation beyond the auth forms, no security headers beyond M2 and M7 (no CSP, no HSTS), no JSON body parser, no request logging, no graceful shutdown, and no deployment configuration in the repo. The migration runner, seed loaders, reset tooling and CI test database now exist; schema v1 (T-013) exists. Known residual race (accepted): a concurrent request on the old session id that modifies its session can write the row back after logout or a `loadUser` regeneration (`touch` is update-only, so the window is narrow).
+Accounts, sign-in and sessions exist since T-015 (R6–R11). There is no password reset, no email verification, no auth audit log, no role-gated page (T-017), no CSRF tokens (ADR 0003), **no rate limiting (login, register and xDrip+ uploads are unthrottled until [T-016](../tasks/T-016.md))**, no code that reads the health tables (T-018 writes `glucose_readings` from xDrip+ only), no `/api/v1` endpoint besides `POST /entries` (no treatments, devicestatus or status), no input validation beyond the auth forms and the xDrip+ entry rules, no security headers beyond M2 and M7 (no CSP, no HSTS), no app-wide JSON body parser, no request logging, no graceful shutdown, and no deployment configuration in the repo. The migration runner, seed loaders, reset tooling and CI test database now exist; schema v1 (T-013) exists. Known residual race (accepted): a concurrent request on the old session id that modifies its session can write the row back after logout or a `loadUser` regeneration (`touch` is update-only, so the window is narrow).
 
 ## 11. Verification
 

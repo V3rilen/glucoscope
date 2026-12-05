@@ -123,5 +123,6 @@ main.container {
 button[type="submit"]:not(.link-button) { padding: 0.5rem 1.25rem; border: 0; background: var(--color-brand); color: #fff; font: inherit; cursor: pointer; }
 .details dt { font-weight: 600; }
 .details dd { margin: 0 0 0.75rem; }
+.secret { overflow-wrap: anywhere; user-select: all; }
 
 .site-header__user { max-width: 12rem; overflow-wrap: anywhere; }
