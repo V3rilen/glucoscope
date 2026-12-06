@@ -141,7 +141,8 @@ test('requireLogin and requireGuest redirect codes (§ 3)', () => {
     assert.equal(o.flash, undefined);
   }
   assert.ok(run(requireLogin, { method: 'GET', user: { id: 1 } }).next);
-  assert.deepEqual(run(requireGuest, { method: 'GET', user: { id: 1 } }).redirect, [302, '/account']);
+  assert.deepEqual(run(requireGuest, { method: 'GET', user: { id: 1 } }).redirect, [302, '/dashboard']);
+  assert.deepEqual(run(requireGuest, { method: 'POST', user: { id: 1 } }).redirect, [303, '/dashboard']);
 });
 
 test('the flash partial escapes HTML and uses role alert for errors, status otherwise (AC12a)', async () => {

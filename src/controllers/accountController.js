@@ -1,11 +1,41 @@
 import { hasUploadSecret, replaceUploadSecret } from '../models/uploadSecretModel.js';
+import { getTimezone, updateTimezone } from '../models/userModel.js';
+import { ZONES, isZone, safeZone } from '../lib/time.js';
+
+const TIMEZONE_ERROR = 'Choose a time zone from the list.';
+
+// Shared by GET /account and the 422 re-render, so the upload form always carries its version.
+async function renderAccount(req, res, status, extra = {}) {
+  const [upload, timezone] = await Promise.all([hasUploadSecret(req.user.id), getTimezone(req.user.id)]);
+  res.status(status).render('pages/account', {
+    title: extra.timezoneError ? 'Error: Account' : 'Account',
+    account: req.user,
+    upload,
+    zones: ZONES,
+    zone: safeZone(timezone),
+    ...extra,
+  });
+}
 
 export async function showAccount(req, res, next) {
   try {
-    const upload = await hasUploadSecret(req.user.id);
-    res.render('pages/account', { title: 'Account', account: req.user, upload });
+    await renderAccount(req, res, 200);
   } catch (err) {
     next(err);
+  }
+}
+
+// Sets a value, so repeating it is harmless (idempotent).
+export async function saveTimezone(req, res, next) {
+  try {
+    const timezone = req.body?.timezone;
+    if (!isZone(timezone)) return await renderAccount(req, res, 422, { timezoneError: TIMEZONE_ERROR });
+    // 0 rows: the account was deactivated mid-request. No "saved" message.
+    if ((await updateTimezone(req.user.id, timezone)) === 0) return res.redirect(303, '/login');
+    req.flash('success', 'Your time zone has been saved.');
+    return res.redirect(303, '/account');
+  } catch (err) {
+    return next(err);
   }
 }
 

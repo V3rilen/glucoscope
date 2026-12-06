@@ -1,0 +1,94 @@
+import { getPatientSettings, getLatestReading, getReadings, getStats } from '../models/dashboardModel.js';
+import { RANGES, isRange, readRange, safeZone, describeAge } from '../lib/time.js';
+import { buildChart } from '../lib/chart.js';
+
+const STALE_MS = 15 * 60000;
+
+const DIRECTIONS = new Map([
+  ['DoubleUp', { glyph: '⇈', text: 'rising quickly' }],
+  ['SingleUp', { glyph: '↑', text: 'rising' }],
+  ['FortyFiveUp', { glyph: '↗', text: 'rising slowly' }],
+  ['Flat', { glyph: '→', text: 'steady' }],
+  ['FortyFiveDown', { glyph: '↘', text: 'falling slowly' }],
+  ['SingleDown', { glyph: '↓', text: 'falling' }],
+  ['DoubleDown', { glyph: '⇊', text: 'falling quickly' }],
+]);
+
+// One in-range rule everywhere: low <= mgdl <= high (the SQL counts < low and > high).
+function classify(mgdl, low, high) {
+  if (mgdl < low) return { key: 'low', label: 'Low' };
+  if (mgdl > high) return { key: 'high', label: 'High' };
+  return { key: 'in', label: 'In range' };
+}
+
+const percent = (count, n) => Math.round((100 * count) / n);
+
+// The Location is built from the user's id and the allowlisted range only.
+export function redirectToOwnDashboard(req, res) {
+  const query = isRange(req.query.range) ? `?range=${req.query.range}` : '';
+  res.redirect(302, `/patients/${req.user.id}/dashboard${query}`);
+}
+
+export async function showDashboard(req, res, next) {
+  try {
+    const patientId = req.patient.id;
+    const now = new Date();
+    const rangeKey = readRange(req.query.range);
+    const range = RANGES.get(rangeKey);
+    const from = new Date(now.getTime() - range.ms);
+
+    const settings = await getPatientSettings(patientId);
+    const zone = safeZone(settings.timezone);
+    const { low, high } = settings;
+    const [latest, readings, stats] = await Promise.all([
+      getLatestReading(patientId),
+      getReadings(patientId, from, now),
+      getStats(patientId, from, now, low, high),
+    ]);
+
+    const base = `/patients/${patientId}/dashboard`;
+    const view = {
+      title: 'Dashboard',
+      zone,
+      low,
+      high,
+      rangeLabel: range.label,
+      ranges: [...RANGES].map(([key, r]) => ({ href: `${base}?range=${key}`, label: r.label, current: key === rangeKey })),
+      current: null,
+      stats: null,
+      chart: null,
+    };
+
+    if (latest) {
+      view.current = {
+        mgdl: latest.mgdl,
+        class: classify(latest.mgdl, low, high),
+        arrow: DIRECTIONS.get(latest.direction) ?? null,
+        age: describeAge(latest.reading_time, now, zone),
+        stale: now - latest.reading_time > STALE_MS,
+      };
+    }
+
+    if (stats.n > 0) {
+      view.stats = {
+        ...stats,
+        inRange: percent(stats.n - stats.below - stats.above, stats.n),
+        belowPct: percent(stats.below, stats.n),
+        abovePct: percent(stats.above, stats.n),
+      };
+      view.chart = buildChart({
+        readings: readings.map((r) => ({ time: r.reading_time, mgdl: r.mgdl })),
+        from: from.getTime(),
+        to: now.getTime(),
+        low,
+        high,
+        timeZone: zone,
+        range: rangeKey,
+      });
+    }
+
+    return res.render('pages/dashboard', view);
+  } catch (err) {
+    return next(err);
+  }
+}

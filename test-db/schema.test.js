@@ -51,7 +51,7 @@ const addType = async (name = "Probe") => (await client.query("INSERT INTO event
 test("AC1 migrations create exactly the seven tables, and a rerun applies nothing", async () => {
   const tables = (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
   assert.deepEqual(tables, TABLES);
-  assert.deepEqual(await historyVersions(client), [1, 2, 3]);
+  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4]);
   assert.deepEqual(await applyMigrations(client, MIGRATIONS), [], "nothing pending on the second run");
   const invalid = await client.query("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid");
   assert.equal(invalid.rowCount, 0);

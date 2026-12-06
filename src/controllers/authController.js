@@ -50,7 +50,7 @@ export async function register(req, res, next) {
     await startSession(req, userId);
     req.flash('success', 'Your account has been created.');
     await save(req);
-    return res.redirect(303, '/account');
+    return res.redirect(303, '/dashboard');
   } catch (err) {
     return next(err);
   }
@@ -75,7 +75,7 @@ export async function login(req, res, next) {
     if (!user) return loginPage(res, 401, { email: values.email }, true);
     await startSession(req, user.id);
     await save(req);
-    return res.redirect(303, '/account');
+    return res.redirect(303, '/dashboard');
   } catch (err) {
     return next(err);
   }

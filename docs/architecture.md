@@ -16,8 +16,9 @@ Glucoscope is a self-hosted, server-rendered web app for viewing blood glucose d
 |---|---|---|
 | Entry point | `server.js` | Awaits `waitForDatabase()`, then reads `PORT` and calls `app.listen`. On a startup failure it prints the cause and a `Next:` step and exits 1 without listening. |
 | App setup | `src/app.js` | View engine, global middleware, route mount, error handlers. Exported without `listen` so tests can import it. |
-| Routes | `src/routes/index.js` | Maps URLs to controllers. No logic. |
-| Controllers | `src/controllers/homeController.js` | Handle requests, call models, render views |
+| Routes | `src/routes/index.js`, `auth.js`, `account.js`, `dashboard.js`, `api.js` | Map URLs to controllers. No logic. |
+| Controllers | `src/controllers/*.js` (home, auth, account, dashboard, api) | Handle requests, call models, render views |
+| Pure helpers | `src/lib/` (`xdripEntries.js`, `time.js`, `chart.js`) | No I/O: xDrip+ entry parsing, time zones and ranges, the dashboard chart (numbers and labels; the template writes the SVG) |
 | Models | `src/models/db.js` | PostgreSQL pool, `query`, `checkConnection`, `withClient`, `waitForDatabase`, `DatabaseStartupError` (`contracts.md` § 5) |
 | Middleware | `src/middleware/errorHandler.js` | 404 handler and the global error handler |
 | Views | `src/views/layouts`, `src/views/pages`, `src/views/partials` | LiquidJS templates. All HTML is rendered on the server. |
@@ -25,7 +26,7 @@ Glucoscope is a self-hosted, server-rendered web app for viewing blood glucose d
 | Operator CLIs (separate processes) | `database/migrate.js`, `database/seed.js`, `database/reset.js`, `database/lib/` | `db:migrate`, `db:seed`, `db:reset`: run by hand, never by the app (`contracts.md` § 5). SQL lives in `database/migrations/`, `database/seed.sql`, `database/seed-test.sql`. |
 | Database setup | `docker-compose.yml`, `database/docker-init/` | Dev PostgreSQL 17.11; creates `glucoscope_app` and `glucoscope_test` on a new volume |
 
-This is the MVC layout the owner chose (`PROJECT_PLAN.md` § 9, § 13 "Folder structure"). **Planned** directory that does not exist yet: `src/utils/`.
+This is the MVC layout the owner chose (`PROJECT_PLAN.md` § 9, § 13 "Folder structure"). `PROJECT_PLAN.md` § 13 names `src/utils/` for helpers; the code uses `src/lib/` instead (T-018, T-019).
 
 ### Request flow
 
@@ -68,6 +69,7 @@ A request passes through the middleware chain in `contracts.md` § 2. Static fil
 | B1 | Information disclosure (caching) | `Cache-Control: private, no-store` on every non-static response (`src/app.js:36-39`), and on every error page by the error handler itself (`src/middleware/errorHandler.js:22`) | Cloudflare cache rules are outside the repo: `UNKNOWN` (T-006). Static files and the directory redirect are cacheable (`public, max-age=0`); this is safe only while `public/` holds no user data. |
 | B1 | Information disclosure (errors) | Stack traces hidden when `NODE_ENV=production` (`errorHandler.js:27`) | Depends on I1 (`contracts.md` § 9) being set on the server |
 | B1 | Tampering / XSS | Liquid `outputEscape: 'escape'` (`src/app.js:16`) | No CSP |
+| B1 | Elevation / information disclosure: another user's health data (I8) | `requirePatientAccess` on every health-data route: owner only, no role bypass, every refusal a 404 with no health-data query; controllers read through `req.patient.id` (T-019) | Caregiver access (care links) not built; the `req.patient.id` rule is review only |
 | B1 | Spoofing / elevation | Sessions in PostgreSQL (`express-session` + `connect-pg-simple`); passwords hashed with bcryptjs cost 12, 8–72 bytes; session id regenerated on sign-in, registration, logout and when a user is deactivated or deleted; `users.is_active` and the role are read from the database on every signed-in request; the role is chosen by the server at registration; cookie `HttpOnly`, `SameSite=Lax`, `Secure` in production; `SESSION_SECRET` is checked at startup | The first admin is made by a `psql` command (README). No password reset, no MFA (T-015 out of scope) |
 | B1 | Tampering / CSRF | Explicit `SameSite=Lax` on every cookie; no state change on `GET` (`contracts.md` § 9 I11; [ADR 0003](./decisions/0003-csrf-samesite-only.md)) | No tokens: old browsers, same-site (sibling subdomain) attackers, and login/register CSRF are accepted gaps |
 | B1 | Brute force / enumeration / bcrypt CPU exhaustion | One generic login failure message; one `compare` even for unknown emails | **No rate limiting until [T-016](../tasks/T-016.md)**, which blocks production deploy. Registration reveals whether an email exists (accepted) |
