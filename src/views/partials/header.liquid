@@ -4,6 +4,7 @@
     <nav aria-label="Main">
       <a href="/">Home</a>
       {% if currentUser %}
+        <a href="/dashboard">Dashboard</a>
         <span class="site-header__user">{{ currentUser.displayName }}</span>
         <a href="/account">Account</a>
         <form class="site-header__form" method="post" action="/logout">

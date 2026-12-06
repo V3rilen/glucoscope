@@ -51,7 +51,7 @@ test("register creates a user with role user, hash cost 12, new session, flash (
   assert.notEqual(b.jar.cookie, anonCookie, "register regenerates the session id");
   assert.equal((await q("SELECT 1 FROM session WHERE sid = $1", [t0.sidOf(anonCookie)])).rowCount, 0);
   assert.equal(res.status, 303);
-  assert.equal(res.headers.location, "/account");
+  assert.equal(res.headers.location, "/dashboard");
   assertLax(res);
   const { rows } = await q("SELECT u.password_hash, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id WHERE lower(u.email) = lower($1)", [body.email]);
   assert.equal(rows.length, 1);
@@ -59,11 +59,19 @@ test("register creates a user with role user, hash cost 12, new session, flash (
   assert.match(rows[0].password_hash, /^\$2[ab]\$12\$.{53}$/);
   assert.equal(bcrypt.getRounds(rows[0].password_hash), 12);
   assert.notEqual(rows[0].password_hash, PASSWORD);
+  // T-019: the flash survives /dashboard → /patients/<id>/dashboard and renders there.
+  const hop = await b.get("/dashboard");
+  assert.equal(hop.status, 302);
+  assert.match(hop.headers.location, /^\/patients\/\d+\/dashboard$/);
+  const dash = await b.get(hop.headers.location);
+  assert.equal(dash.status, 200);
+  assert.match(dash.body, /role="status"[^>]*>Your account has been created\./);
   const page = await b.get("/account");
   assert.equal(page.status, 200);
   assert.match(page.body, /Welcome, Ada Lovelace/);
   assert.match(page.body, /<dd>user<\/dd>/);
-  assert.match(page.body, /role="status"[^>]*>Your account has been created\./);
+  // T-019 (D5): a new account defaults to America/Denver.
+  assert.match(page.body, /<option value="America\/Denver" selected>/);
 });
 
 const badForms = [
@@ -142,7 +150,7 @@ test("login: right password regenerates the session; failures have byte-identica
   assert.equal(norm(off, inactive.email), norm(unknown, "nobody@example.test"));
   const res = await b.post("/login", { email: u.email.toUpperCase(), password: PASSWORD });
   assert.equal(res.status, 303);
-  assert.equal(res.headers.location, "/account");
+  assert.equal(res.headers.location, "/dashboard");
   assertLax(res);
 });
 
@@ -211,12 +219,12 @@ test("guards: signed-out GET is 302 with the flash; POST and HEAD are 303 with n
   assert.match((await b.get("/login")).body, /Please sign in to see that page\./);
 });
 
-test("requireGuest sends a signed-in user to /account (AC6)", async () => {
+test("requireGuest sends a signed-in user to /dashboard (AC6, T-019)", async () => {
   const b = await signIn(await t0.makeUser());
   for (const p of ["/login", "/register"]) {
     const res = await b.get(p);
     assert.equal(res.status, 302);
-    assert.equal(res.headers.location, "/account");
+    assert.equal(res.headers.location, "/dashboard");
   }
 });
 
@@ -374,7 +382,7 @@ function collectGetRoutes(router, out = new Set()) {
 }
 
 test("GET route allowlist: a new GET route fails until reviewed (AC9c)", () => {
-  assert.deepEqual([...collectGetRoutes(t0.app.router)].sort(), ["/", "/account", "/health", "/login", "/register"]);
+  assert.deepEqual([...collectGetRoutes(t0.app.router)].sort(), ["/", "/account", "/dashboard", "/health", "/login", "/patients/:id/dashboard", "/register"]);
 });
 
 test("the walker finds a planted route (AC9c self-test)", () => {

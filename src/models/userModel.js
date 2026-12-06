@@ -58,3 +58,22 @@ export async function verifyLogin(email, password) {
   );
   return user && matches && user.is_active ? { id: user.id } : null;
 }
+
+// The stored zone, as written (callers pass it through safeZone before formatting).
+export async function getTimezone(userId) {
+  const { rows } = await query('SELECT timezone FROM users WHERE id = $1', [userId]);
+  return rows[0]?.timezone ?? null;
+}
+
+// Returns the number of rows updated: 0 when the account was deactivated mid-request.
+export async function updateTimezone(userId, timezone) {
+  try {
+    const { rowCount } = await query('UPDATE users SET timezone = $2 WHERE id = $1 AND is_active', [userId, timezone]);
+    return rowCount;
+  } catch (err) {
+    // A users_timezone_check failure carries the whole row in its detail (I9).
+    const clean = new Error(`users write failed (${err.code ?? 'unknown'}${err.constraint ? `, ${err.constraint}` : ''})`);
+    clean.code = err.code;
+    throw clean;
+  }
+}

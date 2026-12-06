@@ -10,5 +10,5 @@ export function requireLogin(req, res, next) {
 
 export function requireGuest(req, res, next) {
   if (!req.user) return next();
-  return res.redirect(req.method === 'GET' ? 302 : 303, '/account');
+  return res.redirect(req.method === 'GET' ? 302 : 303, '/dashboard');
 }

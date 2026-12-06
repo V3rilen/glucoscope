@@ -1,0 +1,53 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>Dashboard</h1>
+
+  <nav aria-label="Time range" class="range-nav">
+    {% for r in ranges %}<a href="{{ r.href }}"{% if r.current %} aria-current="page"{% endif %}>{{ r.label }}</a>{% endfor %}
+  </nav>
+
+  {% if current %}
+    <section class="reading reading--{{ current.class.key }}" aria-labelledby="current-heading">
+      <h2 id="current-heading">Current reading</h2>
+      <p class="reading__value">
+        <strong>{{ current.mgdl }} mg/dL</strong>
+        {% if current.arrow %}<span aria-hidden="true">{{ current.arrow.glyph }}</span> <span>{{ current.arrow.text }}</span>{% endif %}
+        <span class="reading__class">{{ current.class.label }}</span>
+      </p>
+      <p>{{ current.age }}</p>
+      {% if current.stale %}<p class="reading__stale">No reading in the last 15 minutes.</p>{% endif %}
+    </section>
+  {% else %}
+    <p class="lead">No readings yet. <a href="/account">Set up xDrip+ uploads on your account page.</a></p>
+  {% endif %}
+
+  <p class="hint">Times are shown in {{ zone }}. <a href="/account#timezone">Change time zone</a></p>
+
+  {% if current %}
+    {% if chart %}
+      <figure class="chart">
+        <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-labelledby="chart-title chart-desc">
+          <title id="chart-title">Glucose, last {{ rangeLabel }}</title>
+          <desc id="chart-desc">{{ stats.n }} readings, lowest {{ stats.min }} mg/dL, highest {{ stats.max }} mg/dL.</desc>
+          {% for b in chart.bands %}<rect class="chart__band--{{ b.kind }}" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.width }}" height="{{ b.height }}"/>{% endfor %}
+          {% for t in chart.yTicks %}<text class="chart__label" x="{{ chart.plot.left | minus: 6 }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{{ t.label }}</text>{% endfor %}
+          {% for t in chart.xTicks %}<line class="chart__tick" x1="{{ t.x }}" x2="{{ t.x }}" y1="{{ chart.bottom }}" y2="{{ chart.bottom | plus: 4 }}"/><text class="chart__label" x="{{ t.x }}" y="{{ chart.bottom | plus: 18 }}" text-anchor="middle">{{ t.label }}</text>{% endfor %}
+          <path class="chart__line" d="{{ chart.d }}"/>
+        </svg>
+      </figure>
+
+      <h2>Last {{ rangeLabel }}</h2>
+      <dl class="stats">
+        <dt>Readings</dt><dd>{{ stats.n }}</dd>
+        <dt>Average</dt><dd>{{ stats.avg }} mg/dL</dd>
+        <dt>Lowest</dt><dd>{{ stats.min }} mg/dL</dd>
+        <dt>Highest</dt><dd>{{ stats.max }} mg/dL</dd>
+        <dt>Below range (under {{ low }} mg/dL)</dt><dd>{{ stats.belowPct }}%</dd>
+        <dt>In range ({{ low }}–{{ high }} mg/dL)</dt><dd>{{ stats.inRange }}%</dd>
+        <dt>Above range (over {{ high }} mg/dL)</dt><dd>{{ stats.abovePct }}%</dd>
+      </dl>
+    {% else %}
+      <p>No readings in the last {{ rangeLabel }}.</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}
