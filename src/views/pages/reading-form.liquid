@@ -1,0 +1,36 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>{{ heading }}</h1>
+  {% if errors.mgdl or errors.readingTime or errors.notes %}
+    <div class="error-summary" role="alert">
+      <p>Please fix the following:</p>
+      <ul>
+        {% if errors.mgdl %}<li><a href="#mgdl">{{ errors.mgdl }}</a></li>{% endif %}
+        {% if errors.readingTime %}<li><a href="#readingTime">{{ errors.readingTime }}</a></li>{% endif %}
+        {% if errors.notes %}<li><a href="#notes">{{ errors.notes }}</a></li>{% endif %}
+      </ul>
+    </div>
+  {% endif %}
+  <form method="post" action="{{ action }}" class="form">
+    <div class="field">
+      <label for="mgdl">Blood glucose (mg/dL)</label>
+      {% render 'field-error', id: 'mgdl-error', message: errors.mgdl %}
+      <input id="mgdl" name="mgdl" type="number" inputmode="numeric" min="20" max="600" step="1" required value="{{ values.mgdl }}"{% if errors.mgdl %} aria-invalid="true" aria-describedby="mgdl-error"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="readingTime">Date and time</label>
+      <p class="hint" id="readingTime-hint">In {{ zone }}.</p>
+      {% render 'field-error', id: 'readingTime-error', message: errors.readingTime %}
+      <input id="readingTime" name="readingTime" type="datetime-local" required value="{{ values.readingTime }}" aria-describedby="readingTime-hint{% if errors.readingTime %} readingTime-error{% endif %}"{% if errors.readingTime %} aria-invalid="true"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="notes">Notes (optional)</label>
+      {% render 'field-error', id: 'notes-error', message: errors.notes %}
+      <textarea id="notes" name="notes" rows="3" maxlength="500"{% if errors.notes %} aria-invalid="true" aria-describedby="notes-error"{% endif %}>{{ values.notes }}</textarea>
+    </div>
+    <div class="form-actions">
+      <button type="submit">{{ submitLabel }}</button>
+      <a href="{{ cancelHref }}">Cancel</a>
+    </div>
+  </form>
+{% endblock %}

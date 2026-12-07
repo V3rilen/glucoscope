@@ -34,8 +34,9 @@ const TICKS = {
   '14d': { unit: 'day', step: 2 },
 };
 
-// readings: [{ time: Date | ms, mgdl }], sorted by time. from, to: ms. low, high: the target range.
-export function buildChart({ readings, from, to, low, high, timeZone, range, width = 800, height = 300 }) {
+// readings: CGM [{ time: Date | ms, mgdl }], sorted by time, drawn as the line. fingersticks: the same shape,
+// drawn as dots. from, to: ms. low, high: the target range.
+export function buildChart({ readings, fingersticks = [], from, to, low, high, timeZone, range, width = 800, height = 300 }) {
   const plot = { left: PAD.left, top: PAD.top, width: width - PAD.left - PAD.right, height: height - PAD.top - PAD.bottom };
   const x = (t) => round(plot.left + ((clamp(t, from, to) - from) / (to - from)) * plot.width);
   const y = (v) => round(plot.top + ((Y_MAX - clamp(v, Y_MIN, Y_MAX)) / (Y_MAX - Y_MIN)) * plot.height);
@@ -47,19 +48,23 @@ export function buildChart({ readings, from, to, low, high, timeZone, range, wid
     { kind: 'low', y: y(low), height: round(bottom - y(low)) },
   ].map((b) => ({ ...b, x: plot.left, width: plot.width }));
 
+  const points = (list) =>
+    list
+      .map((r) => ({ t: Number(r.time instanceof Date ? r.time.getTime() : r.time), mgdl: r.mgdl }))
+      .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.mgdl));
+
   let d = '';
   let last = null;
-  for (const r of readings) {
-    const t = Number(r.time instanceof Date ? r.time.getTime() : r.time);
-    if (!Number.isFinite(t) || !Number.isFinite(r.mgdl)) continue;
-    d += `${last === null || t - last > GAP_MS ? 'M' : 'L'}${x(t)} ${y(r.mgdl)} `;
+  for (const { t, mgdl } of points(readings)) {
+    d += `${last === null || t - last > GAP_MS ? 'M' : 'L'}${x(t)} ${y(mgdl)} `;
     last = t;
   }
+  const dots = points(fingersticks).map(({ t, mgdl }) => ({ x: x(t), y: y(mgdl) }));
 
   const { unit, step } = TICKS[range] ?? TICKS['24h'];
   const label = formatter(timeZone, unit === 'hour' ? { hour: 'numeric' } : { month: 'short', day: 'numeric' });
   const xTicks = ticks(from, to, timeZone, unit, step).map((t) => ({ x: x(t), label: label.format(t) }));
   const yTicks = [...new Set([Y_MIN, low, high, Y_MAX])].sort((a, b) => a - b).map((v) => ({ y: y(v), label: String(v) }));
 
-  return { width, height, plot, bottom, bands, d: d.trim(), xTicks, yTicks };
+  return { width, height, plot, bottom, bands, d: d.trim(), dots, xTicks, yTicks };
 }

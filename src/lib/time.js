@@ -44,3 +44,41 @@ export function describeAge(date, now, zone) {
   const when = dayKey(date, zone) === dayKey(now, zone) ? formatClock(date, zone) : formatDayClock(date, zone);
   return `${ago} (${when})`;
 }
+
+// Wall-clock parts of an instant in a zone, as numbers. h23 so midnight is 0, never 24.
+function wallParts(ms, zone) {
+  const f = formatter(zone, {
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23',
+  });
+  const p = Object.fromEntries(f.formatToParts(ms).map((x) => [x.type, x.value]));
+  return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second));
+}
+
+const LOCAL_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+// A datetime-local value ("2026-01-15T08:30") read as wall-clock time in `zone` → Date, or null when
+// it is malformed, not a real calendar time, or never existed on that zone's clock (a spring-forward gap).
+// An ambiguous fall-back time gives the earlier instant.
+export function zonedToUtc(local, zone) {
+  const m = typeof local === 'string' ? LOCAL_TIME.exec(local) : null;
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1).map((v) => Number(v ?? 0));
+  const wall = Date.UTC(y, mo - 1, d, h, mi, s);
+  const check = new Date(wall);
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d || h > 23 || mi > 59 || s > 59) {
+    return null;
+  }
+  // Offset guesses from a day either side, so both offsets around a DST change are tried; the earlier match wins.
+  const candidates = [];
+  for (const probe of [wall - 24 * HOUR, wall + 24 * HOUR]) {
+    const t = wall - (wallParts(probe, zone) - probe);
+    if (wallParts(t, zone) === wall && !candidates.includes(t)) candidates.push(t);
+  }
+  return candidates.length ? new Date(Math.min(...candidates)) : null;
+}
+
+// The value for <input type="datetime-local">, to the minute, in the zone.
+export function toLocalInput(date, zone) {
+  const w = new Date(wallParts(date, zone));
+  return w.toISOString().slice(0, 16);
+}

@@ -51,7 +51,7 @@ const addType = async (name = "Probe") => (await client.query("INSERT INTO event
 test("AC1 migrations create exactly the seven tables, and a rerun applies nothing", async () => {
   const tables = (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
   assert.deepEqual(tables, TABLES);
-  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4]);
+  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5]);
   assert.deepEqual(await applyMigrations(client, MIGRATIONS), [], "nothing pending on the second run");
   const invalid = await client.query("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid");
   assert.equal(invalid.rowCount, 0);
@@ -104,7 +104,8 @@ test("AC3 constraints reject bad rows with the expected SQLSTATE and accept good
   await client.query(dup, [userId, 100, "cgm"]);
   assert.equal(await failure(dup, [userId, 101, "cgm"]), "23505", "duplicate CGM reading");
   await client.query(dup, [userId, 100, "manual"]);
-  await client.query(dup, [userId, 100, "manual"]);
+  assert.equal(await failure(dup, [userId, 100, "manual"], true), "23505 glucose_readings_manual_unique", "identical fingerstick (T-020)");
+  await client.query(dup, [userId, 101, "manual"]);
   assert.equal(await failure(dup, [userId, 19, "manual"]), "23514");
   assert.equal(await failure(dup, [userId, 601, "manual"]), "23514");
   assert.equal(await failure(dup, [userId, 100, "pump"]), "23514");
