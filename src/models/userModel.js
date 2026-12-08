@@ -59,6 +59,15 @@ export async function verifyLogin(email, password) {
   return user && matches && user.is_active ? { id: user.id } : null;
 }
 
+// The signed-in user for loadUser, or null when the row is gone. Never selects password_hash.
+export async function findSessionUser(id) {
+  const { rows } = await query(
+    'SELECT u.id, u.display_name, u.email, r.name AS role, u.is_active FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1',
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
 // The stored zone, as written (callers pass it through safeZone before formatting).
 export async function getTimezone(userId) {
   const { rows } = await query('SELECT timezone FROM users WHERE id = $1', [userId]);

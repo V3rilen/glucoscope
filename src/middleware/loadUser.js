@@ -1,17 +1,13 @@
-import { query } from '../models/db.js';
+import { findSessionUser } from '../models/userModel.js';
 import { regenerate } from './session.js';
 
-// Never selects password_hash. Skipped when signed out (no query).
+// Skipped when signed out (no query).
 export async function loadUser(req, res, next) {
   try {
     res.locals.currentUser = null;
     const id = req.session?.userId;
     if (!id) return next();
-    const { rows } = await query(
-      'SELECT u.id, u.display_name, u.email, r.name AS role, u.is_active FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1',
-      [id],
-    );
-    const user = rows[0];
+    const user = await findSessionUser(id);
     if (!user || !user.is_active) {
       // regenerate, not destroy: req.session must stay usable for flash.
       await regenerate(req);
