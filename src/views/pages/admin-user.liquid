@@ -1,0 +1,52 @@
+{% layout 'main' %}
+{% block content %}
+  <p><a href="/admin/users">Back to all users</a></p>
+  <h1>{{ account.name }}</h1>
+  <dl class="details">
+    <dt>Email</dt><dd>{{ account.email }}</dd>
+    <dt>Role</dt><dd>{{ account.role }}</dd>
+    <dt>Status</dt><dd>{{ account.status }}</dd>
+    <dt>Joined</dt><dd>{{ account.joined }}</dd>
+    <dt>xDrip+ upload secret</dt><dd>{% if hasSecret %}Set{% else %}Not set{% endif %}</dd>
+  </dl>
+
+  {% if self %}
+    <p>You can't change your own account here.</p>
+  {% else %}
+    <h2>Role</h2>
+    <form method="post" action="{{ account.href }}/role" class="form">
+      <div class="field">
+        <label for="role-select">Role</label>
+        <select id="role-select" name="role">
+          {% for r in roles %}<option value="{{ r }}"{% if r == account.role %} selected{% endif %}>{{ r }}</option>{% endfor %}
+        </select>
+      </div>
+      <button type="submit">Save role</button>
+    </form>
+
+    <h2>Status</h2>
+    {% if account.active %}
+      <p class="hint">A disabled account is signed out and can't sign in or upload readings.</p>
+      <form method="post" action="{{ account.href }}/disable"><button type="submit">Disable account</button></form>
+    {% else %}
+      <form method="post" action="{{ account.href }}/enable"><button type="submit">Enable account</button></form>
+    {% endif %}
+
+    {% if hasSecret %}
+      <h2>xDrip+ uploads</h2>
+      <p class="hint">Revoking stops uploads until the user creates a new secret on their account page.</p>
+      <form method="post" action="{{ account.href }}/upload-secret/revoke"><button type="submit">Revoke upload secret</button></form>
+    {% endif %}
+
+    <h2>Delete account</h2>
+    <details class="confirm">
+      <summary>Delete account…</summary>
+      <div class="confirm__panel">
+        <p>Delete {{ account.email }} and all its data? This can't be undone.</p>
+        <form method="post" action="{{ account.href }}/delete">
+          <button type="submit">Delete</button>
+        </form>
+      </div>
+    </details>
+  {% endif %}
+{% endblock %}

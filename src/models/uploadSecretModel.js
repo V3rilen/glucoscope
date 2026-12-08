@@ -51,3 +51,12 @@ export async function replaceUploadSecret(userId, version) {
   );
   return rows.length ? secret : null;
 }
+
+// Admin revoke (T-017). Returns rows updated: 0 when the account is gone.
+export async function revokeUploadSecret(userId) {
+  try {
+    return (await query('UPDATE users SET upload_secret_hash = NULL WHERE id = $1', [userId])).rowCount;
+  } catch (err) {
+    throw clean(err, 'revoke');
+  }
+}

@@ -1,0 +1,44 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>Users</h1>
+  <form method="get" action="/admin/users" role="search" class="form">
+    <div class="field">
+      <label for="user-search">Search by name or email</label>
+      <input id="user-search" name="q" type="search" maxlength="100" value="{{ q }}">
+    </div>
+    <button type="submit">Search</button>
+  </form>
+
+  {% if users.size > 0 %}
+    <table class="readings-table">
+      <caption>{% if q != blank %}Accounts matching "{{ q }}"{% else %}All accounts{% endif %}</caption>
+      <thead>
+        <tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Joined</th></tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td><a href="{{ u.href }}">{{ u.name }}</a></td>
+            <td>{{ u.email }}</td>
+            <td>{{ u.role }}</td>
+            <td>{{ u.status }}</td>
+            <td>{{ u.joined }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% elsif page > 1 %}
+    <p>No accounts on this page. <a href="{{ firstHref }}">Go to the first page</a></p>
+  {% elsif q != blank %}
+    <p>No accounts match "{{ q }}". <a href="/admin/users">Clear search</a></p>
+  {% else %}
+    <p>No accounts yet.</p>
+  {% endif %}
+
+  {% if prevHref or nextHref %}
+    <nav aria-label="Pages" class="pager">
+      {% if prevHref %}<a href="{{ prevHref }}">Previous</a>{% endif %}
+      {% if nextHref %}<a href="{{ nextHref }}">Next</a>{% endif %}
+    </nav>
+  {% endif %}
+{% endblock %}

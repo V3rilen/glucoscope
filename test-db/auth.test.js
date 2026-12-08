@@ -382,7 +382,7 @@ function collectGetRoutes(router, out = new Set()) {
 }
 
 test("GET route allowlist: a new GET route fails until reviewed (AC9c)", () => {
-  assert.deepEqual([...collectGetRoutes(t0.app.router)].sort(), ["/", "/account", "/dashboard", "/health", "/login", "/patients/:id/dashboard", "/patients/:id/readings", "/patients/:id/readings/:readingId/edit", "/patients/:id/readings/new", "/register"]);
+  assert.deepEqual([...collectGetRoutes(t0.app.router)].sort(), ["/", "/account", "/admin/users", "/admin/users/:userId", "/dashboard", "/health", "/login", "/patients/:id/dashboard", "/patients/:id/readings", "/patients/:id/readings/:readingId/edit", "/patients/:id/readings/new", "/register"]);
 });
 
 test("the walker finds a planted route (AC9c self-test)", () => {

@@ -7,6 +7,7 @@
         <a href="/dashboard">Dashboard</a>
         <span class="site-header__user">{{ currentUser.displayName }}</span>
         <a href="/account">Account</a>
+        {% if currentUser.role == 'admin' %}<a href="/admin/users">Admin</a>{% endif %}
         <form class="site-header__form" method="post" action="/logout">
           <button type="submit" class="link-button">Sign out</button>
         </form>
