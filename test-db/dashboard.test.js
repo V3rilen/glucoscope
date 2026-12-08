@@ -17,12 +17,12 @@ async function signIn(user) {
   assert.equal((await b.post("/login", { email: user.email, password: PASSWORD })).status, 303);
   return b;
 }
-// rows: [{ ago (ms before now, negative = future), mgdl, direction }]
+// rows: [{ ago (ms before now, negative = future), mgdl, direction, source (default 'cgm') }]
 async function seed(userId, rows) {
   const now = Date.now();
   for (const r of rows) {
-    await q("INSERT INTO glucose_readings (user_id, reading_time, mgdl, source, direction) VALUES ($1, $2, $3, 'cgm', $4)",
-      [userId, new Date(now - r.ago), r.mgdl, r.direction ?? null]);
+    await q("INSERT INTO glucose_readings (user_id, reading_time, mgdl, source, direction) VALUES ($1, $2, $3, $4, $5)",
+      [userId, new Date(now - r.ago), r.mgdl, r.source ?? "cgm", r.direction ?? null]);
   }
 }
 const dash = (u) => `/patients/${u.id}/dashboard`;
@@ -88,7 +88,7 @@ test("AC4 own dashboard shows the newest reading with arrow words, class and age
   assert.doesNotMatch(res.body, /No reading in the last 15 minutes/);
   assert.match(res.body, /<svg viewBox="0 0 800 300" role="img" aria-labelledby="chart-title chart-desc">/);
   assert.match(res.body, /<title id="chart-title">Glucose, last 24 hours<\/title>/);
-  assert.match(res.body, /<desc id="chart-desc">2 readings, lowest 123 mg\/dL, highest 150 mg\/dL\.<\/desc>/);
+  assert.match(res.body, /<desc id="chart-desc">2 CGM readings, lowest 123 mg\/dL, highest 150 mg\/dL\.<\/desc>/);
   assert.doesNotMatch(res.body, /287/);
 });
 
@@ -103,7 +103,7 @@ test("AC5 stats are exact, inclusive at the target edges, against site defaults 
   assert.equal(stat(body, "Average"), "123 mg/dL"); // 860 / 7 = 122.86
   assert.equal(stat(body, "Lowest"), "69 mg/dL");
   assert.equal(stat(body, "Highest"), "181 mg/dL");
-  assert.match(body, /<desc id="chart-desc">7 readings, lowest 69 mg\/dL, highest 181 mg\/dL\.<\/desc>/); // chart excludes it too
+  assert.match(body, /<desc id="chart-desc">7 CGM readings, lowest 69 mg\/dL, highest 181 mg\/dL\.<\/desc>/); // chart excludes it too
   assert.equal(stat(body, "Below range \\(under 70 mg/dL\\)"), "14%");
   assert.equal(stat(body, "In range \\(70–180 mg/dL\\)"), "71%");
   assert.equal(stat(body, "Above range \\(over 180 mg/dL\\)"), "14%");
@@ -132,7 +132,7 @@ test("AC6 the range picks the window; unknown values mean 24 hours; the active l
 test("AC7 empty states and the stale line", async () => {
   const none = await t0.makeUser();
   const empty = (await (await signIn(none)).get(dash(none))).body;
-  assert.match(empty, /No readings yet\. <a href="\/account">Set up xDrip\+ uploads on your account page\.<\/a>/);
+  assert.match(empty, /No CGM readings yet\. <a href="\/account">Set up xDrip\+ uploads on your account page<\/a>, or <a href="\/patients\/\d+\/readings\/new">add a fingerstick<\/a>\./);
   assert.doesNotMatch(empty, /<svg/);
 
   const old = await t0.makeUser();
@@ -142,6 +142,36 @@ test("AC7 empty states and the stale line", async () => {
   assert.match(body, /<strong>140 mg\/dL<\/strong>/);
   assert.match(body, /No reading in the last 15 minutes\./);
   assert.doesNotMatch(body, /<svg/);
+});
+
+test("T-020 AC7 fingersticks are dots: never the current reading or in the stats; a fingerstick-only chart", async () => {
+  const u = await t0.makeUser();
+  await seed(u.id, [{ ago: 60 * MIN, mgdl: 100 }, { ago: 55 * MIN, mgdl: 120 }, { ago: 10 * MIN, mgdl: 333, source: "manual" }]);
+  const body = (await (await signIn(u)).get(dash(u))).body;
+  assert.match(body, /<strong>120 mg\/dL<\/strong>/, "the newest CGM reading is current");
+  assert.equal(stat(body, "Readings"), "2");
+  assert.equal(stat(body, "Highest"), "120 mg/dL");
+  assert.equal((body.match(/<circle class="chart__dot"/g) ?? []).length, 1);
+  assert.match(body, /<desc id="chart-desc">2 CGM readings, lowest 100 mg\/dL, highest 120 mg\/dL\. 1 fingerstick readings\.<\/desc>/);
+  assert.match(body, /<figcaption>Line: CGM readings\. Dots: fingerstick readings\.<\/figcaption>/);
+  assert.match(body, new RegExp(`<a href="/patients/${u.id}/readings">Fingerstick readings</a> <a href="/patients/${u.id}/readings/new">Add a fingerstick</a>`));
+
+  const only = await t0.makeUser();
+  await seed(only.id, [{ ago: 10 * MIN, mgdl: 140, source: "manual" }]);
+  const page = (await (await signIn(only)).get(dash(only))).body;
+  assert.match(page, /No CGM readings yet\./);
+  assert.match(page, /<desc id="chart-desc">1 fingerstick readings\.<\/desc>/);
+  assert.equal((page.match(/<circle class="chart__dot"/g) ?? []).length, 1);
+  assert.match(page, /<g class="chart__point"><title>140 mg\/dL, [^<]+<\/title>/, "hover shows the value and time");
+  assert.doesNotMatch(page, /class="chart__line"/);
+  assert.doesNotMatch(page, /<dl class="stats">/);
+
+  // The hover text carries the notes, escaped, on their own line.
+  const noted = await t0.makeUser();
+  await seed(noted.id, [{ ago: 10 * MIN, mgdl: 95, source: "manual" }]);
+  await q("UPDATE glucose_readings SET notes = $2 WHERE user_id = $1", [noted.id, "after <lunch> & walk"]);
+  const tip = (await (await signIn(noted)).get(dash(noted))).body;
+  assert.match(tip, /<title>95 mg\/dL, [^<\n]+\nafter &lt;lunch&gt; &amp; walk<\/title>/);
 });
 
 test("AC8 the time-zone setting: saves, shows, rejects bad input, and UTC works", async () => {

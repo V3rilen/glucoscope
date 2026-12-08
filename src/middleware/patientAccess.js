@@ -4,7 +4,8 @@ const MAX_INT = 2147483647;
 
 // I8: health data is shown only to its owner. No role bypass (admins and clinicians included).
 // Every refusal is the normal 404, with no query, so the route does not reveal which ids are accounts.
-// The caregiver task adds the accepted care_links case here, and only here.
+// The caregiver task adds the accepted care_links case here, and only here. The fingerstick write
+// routes (R19–R23, src/routes/readings.js) must then stay owner-only.
 // Controllers read health data only through req.patient.id.
 export function requirePatientAccess(req, res, next) {
   const raw = req.params.id;

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildChart, Y_MIN, Y_MAX } from '../src/lib/chart.js';
-import { ZONES, isZone, safeZone, readRange, isRange, describeAge } from '../src/lib/time.js';
+import { ZONES, isZone, safeZone, readRange, isRange, describeAge, zonedToUtc, toLocalInput } from '../src/lib/time.js';
 
 const MIN = 60000;
 const FROM = Date.UTC(2026, 0, 15, 12, 0); // 15 Jan 2026, no DST anywhere relevant
@@ -62,4 +62,26 @@ test('describeAge wording, with the date only when the reading is not from today
   const old = now - 3 * 24 * 60 * MIN;
   const dated = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(old);
   assert.equal(describeAge(old, now, 'UTC'), `3 days ago (${dated})`);
+});
+
+// T-020
+test('fingersticks are dots, clamped like the line; non-finite ones are dropped; none by default', () => {
+  const c = buildChart({ ...base, readings: [{ time: FROM, mgdl: 100 }], fingersticks: [{ time: FROM + 60 * MIN, mgdl: 600 }, { time: NaN, mgdl: 100 }, { time: FROM, mgdl: Number.NaN }] });
+  assert.equal(c.dots.length, 1);
+  assert.equal(c.dots[0].y, c.plot.top);
+  assert.equal(c.dots[0].x, c.plot.left + c.plot.width / 3);
+  assert.deepEqual(buildChart({ ...base, readings: [] }).dots, []);
+  assert.equal(c.dots[0].label, '', 'no label by default');
+  assert.equal(buildChart({ ...base, readings: [], fingersticks: [{ time: FROM, mgdl: 90, label: 'x' }] }).dots[0].label, 'x');
+});
+
+test('zonedToUtc reads a datetime-local value in the zone, across DST, and refuses impossible times', () => {
+  const z = 'America/Denver';
+  const iso = (v) => zonedToUtc(v, z)?.toISOString() ?? null;
+  assert.equal(iso('2026-01-15T08:30'), '2026-01-15T15:30:00.000Z');
+  assert.equal(iso('2026-11-01T01:30'), '2026-11-01T07:30:00.000Z', 'fall-back hour: the earlier instant');
+  assert.equal(iso('2026-03-08T02:30'), null, 'spring-forward gap never existed');
+  assert.equal(iso('2026-03-08T03:00'), '2026-03-08T09:00:00.000Z');
+  for (const bad of ['2026-02-30T08:00', '2026-01-15T24:00', '2026-01-15 08:30', '', undefined]) assert.equal(iso(bad), null, String(bad));
+  assert.equal(toLocalInput(new Date('2026-01-15T15:30:45Z'), z), '2026-01-15T08:30');
 });
