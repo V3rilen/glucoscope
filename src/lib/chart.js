@@ -35,7 +35,7 @@ const TICKS = {
 };
 
 // readings: CGM [{ time: Date | ms, mgdl }], sorted by time, drawn as the line. fingersticks: the same shape,
-// drawn as dots. from, to: ms. low, high: the target range.
+// drawn as dots, each with an optional hover `label` string. from, to: ms. low, high: the target range.
 export function buildChart({ readings, fingersticks = [], from, to, low, high, timeZone, range, width = 800, height = 300 }) {
   const plot = { left: PAD.left, top: PAD.top, width: width - PAD.left - PAD.right, height: height - PAD.top - PAD.bottom };
   const x = (t) => round(plot.left + ((clamp(t, from, to) - from) / (to - from)) * plot.width);
@@ -50,7 +50,7 @@ export function buildChart({ readings, fingersticks = [], from, to, low, high, t
 
   const points = (list) =>
     list
-      .map((r) => ({ t: Number(r.time instanceof Date ? r.time.getTime() : r.time), mgdl: r.mgdl }))
+      .map((r) => ({ t: Number(r.time instanceof Date ? r.time.getTime() : r.time), mgdl: r.mgdl, label: r.label }))
       .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.mgdl));
 
   let d = '';
@@ -59,7 +59,7 @@ export function buildChart({ readings, fingersticks = [], from, to, low, high, t
     d += `${last === null || t - last > GAP_MS ? 'M' : 'L'}${x(t)} ${y(mgdl)} `;
     last = t;
   }
-  const dots = points(fingersticks).map(({ t, mgdl }) => ({ x: x(t), y: y(mgdl) }));
+  const dots = points(fingersticks).map(({ t, mgdl, label = '' }) => ({ x: x(t), y: y(mgdl), label }));
 
   const { unit, step } = TICKS[range] ?? TICKS['24h'];
   const label = formatter(timeZone, unit === 'hour' ? { hour: 'numeric' } : { month: 'short', day: 'numeric' });

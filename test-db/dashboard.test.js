@@ -162,8 +162,16 @@ test("T-020 AC7 fingersticks are dots: never the current reading or in the stats
   assert.match(page, /No CGM readings yet\./);
   assert.match(page, /<desc id="chart-desc">1 fingerstick readings\.<\/desc>/);
   assert.equal((page.match(/<circle class="chart__dot"/g) ?? []).length, 1);
+  assert.match(page, /<g class="chart__point"><title>140 mg\/dL, [^<]+<\/title>/, "hover shows the value and time");
   assert.doesNotMatch(page, /class="chart__line"/);
   assert.doesNotMatch(page, /<dl class="stats">/);
+
+  // The hover text carries the notes, escaped, on their own line.
+  const noted = await t0.makeUser();
+  await seed(noted.id, [{ ago: 10 * MIN, mgdl: 95, source: "manual" }]);
+  await q("UPDATE glucose_readings SET notes = $2 WHERE user_id = $1", [noted.id, "after <lunch> & walk"]);
+  const tip = (await (await signIn(noted)).get(dash(noted))).body;
+  assert.match(tip, /<title>95 mg\/dL, [^<\n]+\nafter &lt;lunch&gt; &amp; walk<\/title>/);
 });
 
 test("AC8 the time-zone setting: saves, shows, rejects bad input, and UTC works", async () => {

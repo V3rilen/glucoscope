@@ -33,7 +33,7 @@
         {% for t in chart.yTicks %}<text class="chart__label" x="{{ chart.plot.left | minus: 6 }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{{ t.label }}</text>{% endfor %}
         {% for t in chart.xTicks %}<line class="chart__tick" x1="{{ t.x }}" x2="{{ t.x }}" y1="{{ chart.bottom }}" y2="{{ chart.bottom | plus: 4 }}"/><text class="chart__label" x="{{ t.x }}" y="{{ chart.bottom | plus: 18 }}" text-anchor="middle">{{ t.label }}</text>{% endfor %}
         {% if chart.d != "" %}<path class="chart__line" d="{{ chart.d }}"/>{% endif %}
-        {% for p in chart.dots %}<circle class="chart__dot" cx="{{ p.x }}" cy="{{ p.y }}" r="5"/>{% endfor %}
+        {% for p in chart.dots %}<g class="chart__point"><title>{{ p.label }}</title><circle class="chart__hit" cx="{{ p.x }}" cy="{{ p.y }}" r="10"/><circle class="chart__dot" cx="{{ p.x }}" cy="{{ p.y }}" r="5"/></g>{% endfor %}
       </svg>
       {% if fingerstickCount > 0 %}<figcaption>Line: CGM readings. Dots: fingerstick readings.</figcaption>{% endif %}
     </figure>

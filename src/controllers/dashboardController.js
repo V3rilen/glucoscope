@@ -1,5 +1,5 @@
 import { getPatientSettings, getLatestReading, getReadings, getStats } from '../models/dashboardModel.js';
-import { RANGES, isRange, readRange, safeZone, describeAge } from '../lib/time.js';
+import { RANGES, isRange, readRange, safeZone, describeAge, formatDayClock } from '../lib/time.js';
 import { buildChart } from '../lib/chart.js';
 
 const STALE_MS = 15 * 60000;
@@ -83,7 +83,13 @@ export async function showDashboard(req, res, next) {
     // The line is CGM; fingersticks are dots. The chart shows when the window has either.
     const point = (r) => ({ time: r.reading_time, mgdl: r.mgdl });
     const cgm = readings.filter((r) => r.source === 'cgm').map(point);
-    const fingersticks = readings.filter((r) => r.source === 'manual').map(point);
+    // Each dot's hover text: value, local time, then the notes on their own line.
+    const fingersticks = readings
+      .filter((r) => r.source === 'manual')
+      .map((r) => ({
+        ...point(r),
+        label: [`${r.mgdl} mg/dL, ${formatDayClock(r.reading_time, zone)}`, r.notes].filter(Boolean).join('\n'),
+      }));
     view.fingerstickCount = fingersticks.length;
     if (cgm.length + fingersticks.length > 0) {
       view.chart = buildChart({

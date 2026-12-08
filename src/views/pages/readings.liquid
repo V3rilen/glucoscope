@@ -8,7 +8,7 @@
     <table class="readings-table">
       <caption>Fingerstick readings</caption>
       <thead>
-        <tr><th scope="col">Date and time</th><th scope="col">mg/dL</th><th scope="col">Notes</th><th scope="col">Actions</th></tr>
+        <tr><th scope="col" class="col-when">Date and time</th><th scope="col" class="col-mgdl">mg/dL</th><th scope="col">Notes</th><th scope="col" class="col-actions">Actions</th></tr>
       </thead>
       <tbody>
         {% for r in readings %}
@@ -18,12 +18,14 @@
             <td class="notes">{{ r.notes }}</td>
             <td>
               <a href="{{ r.editHref }}">Edit</a>
-              <details>
+              <details class="confirm">
                 <summary>Delete…</summary>
-                <p>Delete this reading? This can't be undone.</p>
-                <form method="post" action="{{ r.deleteAction }}">
-                  <button type="submit">Delete</button>
-                </form>
+                <div class="confirm__panel">
+                  <p>Delete this reading? This can't be undone.</p>
+                  <form method="post" action="{{ r.deleteAction }}">
+                    <button type="submit">Delete</button>
+                  </form>
+                </div>
               </details>
             </td>
           </tr>

@@ -71,6 +71,8 @@ test('fingersticks are dots, clamped like the line; non-finite ones are dropped;
   assert.equal(c.dots[0].y, c.plot.top);
   assert.equal(c.dots[0].x, c.plot.left + c.plot.width / 3);
   assert.deepEqual(buildChart({ ...base, readings: [] }).dots, []);
+  assert.equal(c.dots[0].label, '', 'no label by default');
+  assert.equal(buildChart({ ...base, readings: [], fingersticks: [{ time: FROM, mgdl: 90, label: 'x' }] }).dots[0].label, 'x');
 });
 
 test('zonedToUtc reads a datetime-local value in the zone, across DST, and refuses impossible times', () => {

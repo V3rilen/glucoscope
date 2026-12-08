@@ -30,7 +30,7 @@ export async function getLatestReading(userId) {
 // CGM and fingerstick readings in [from, to], oldest first, with their source.
 export async function getReadings(userId, from, to) {
   const { rows } = await query(
-    `SELECT reading_time, mgdl, source FROM glucose_readings
+    `SELECT reading_time, mgdl, source, notes FROM glucose_readings
      WHERE user_id = $1 AND reading_time >= $2 AND reading_time <= $3
      ORDER BY reading_time, id`,
     [userId, from, to],
