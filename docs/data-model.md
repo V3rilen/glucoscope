@@ -135,8 +135,6 @@ One row, `id = 1` (`CHECK (id = 1)`).
 - `lock_timeout` is not set in the migrations: no live traffic yet. Revisit in T-006.
 - `is_valid_timezone` is `STABLE`. A `pg_restore` onto a server whose time zone database has dropped a zone name would fail that CHECK (T-010 note).
 
-The library `connect-pg-simple` is decided but not installed; its table exists (above).
-
 ## 3. Query access rules (in code today)
 
 - **Auth queries (T-015), all parameterised:** `findSessionUser` (called by `loadUser`, T-021): `SELECT u.id, u.display_name, u.email, r.name AS role, u.is_active FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1` (never `password_hash`); login lookup: `SELECT id, password_hash, is_active FROM users WHERE lower(email) = lower($1)` (uses `users_email_lower_key`); insert: `INSERT INTO users (email, password_hash, display_name, role_id) VALUES ($1, $2, $3, (SELECT id FROM roles WHERE name = 'user')) RETURNING id` (a missing role fails with `23502`); `SELECT registration_open FROM site_settings WHERE id = 1` (a missing row is an error, so registration fails closed). Errors on `users` writes are rethrown with only the code and constraint name (I9).
@@ -222,7 +220,7 @@ The **draft table list** with planned `CASCADE` / `SET NULL` choices is in [`PRO
 |---|---|---|
 | Schema v1 tables and real seed rows | T-013 (**built**, 7 tables; five deferred, § 4) | application routes |
 | Backup before migrating, `db:restore` | T-010 | T-006 (any production deploy) |
-| Owner/app role split, logging invariant I9 | T-011 | T-006, and any upload of real glucose data |
+| Owner/app role split, logging invariant I9 | T-011 | T-006, and any upload of another person's data or to production (owner exception for the owner's own data on dev, `PROJECT_PLAN.md` § 15) |
 
 ### Planned exception
 `connect-pg-simple`'s `session` table uses `timestamp(6)` without a time zone. This exception is required by the library and is recorded in § 2 under `session` (ADR 0002 § 9).
