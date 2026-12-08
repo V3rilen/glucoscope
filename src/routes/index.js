@@ -4,6 +4,7 @@ import authRoutes from './auth.js';
 import accountRoutes from './account.js';
 import dashboardRoutes from './dashboard.js';
 import readingRoutes from './readings.js';
+import adminRoutes from './admin.js';
 
 const router = Router();
 
@@ -13,5 +14,6 @@ router.use(authRoutes);
 router.use(accountRoutes);
 router.use(dashboardRoutes);
 router.use(readingRoutes);
+router.use(adminRoutes);
 
 export default router;
