@@ -1,0 +1,49 @@
+{% layout 'main' %}
+{% block content %}
+  <p class="dashboard-links"><a href="{{ dashboardHref }}">Back to dashboard</a></p>
+  <h1>Comments for {{ heading }}</h1>
+  {% unless isOwner %}<p class="lead">Viewing {{ patientName }}'s data</p>{% endunless %}
+  <nav aria-label="Days" class="pager">
+    {% if prevHref %}<a href="{{ prevHref }}">Previous day</a>{% endif %}
+    {% if nextHref %}<a href="{{ nextHref }}">Next day</a>{% endif %}
+  </nav>
+
+  {% if comments.size > 0 %}
+    <ul class="comments">
+      {% for c in comments %}
+        <li>
+          <strong>{{ c.author }}</strong>{% if c.edited %} <span class="hint">(edited)</span>{% endif %}
+          <p class="comment__body">{{ c.body }}</p>
+          {% if c.editHref %}<a href="{{ c.editHref }}">Edit<span class="visually-hidden"> comment {{ forloop.index }}</span></a>{% endif %}
+          {% if c.deleteAction %}
+            <details class="confirm">
+              <summary>Delete…<span class="visually-hidden"> comment {{ forloop.index }} by {{ c.author }}</span></summary>
+              <div class="confirm__panel">
+                <p>Delete this comment? This can't be undone.</p>
+                <form method="post" action="{{ c.deleteAction }}"><button type="submit">Delete</button></form>
+              </div>
+            </details>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No comments on this day yet.</p>
+  {% endif %}
+
+  <h2>Add a comment</h2>
+  {% if error %}
+    <div class="error-summary" role="alert">
+      <p>Please fix the following:</p>
+      <ul><li><a href="#comment-body">{{ error }}</a></li></ul>
+    </div>
+  {% endif %}
+  <form method="post" action="{{ action }}" class="form">
+    <div class="field">
+      <label for="comment-body">Comment</label>
+      {% render 'field-error', id: 'comment-body-error', message: error %}
+      <textarea id="comment-body" name="body" rows="3" maxlength="1000" required{% if error %} aria-invalid="true" aria-describedby="comment-body-error"{% endif %}>{{ body }}</textarea>
+    </div>
+    <button type="submit">Add comment</button>
+  </form>
+{% endblock %}

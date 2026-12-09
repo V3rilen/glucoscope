@@ -1,0 +1,17 @@
+{% layout 'main' %}
+{% block content %}
+  <p><a href="/sharing">Back to Sharing</a></p>
+  <h1>Sharing history</h1>
+  <dl class="details">
+    <dt>{% if link.mine %}Shared with{% else %}Shared by{% endif %}</dt><dd>{{ link.name }}{% if link.name != link.email %} ({{ link.email }}){% endif %}</dd>
+    <dt>Status</dt><dd>{{ link.statusLabel }}</dd>
+  </dl>
+  <table class="readings-table">
+    <caption>History</caption>
+    <thead><tr><th scope="col" class="col-when">Date and time</th><th scope="col">Change</th><th scope="col">By</th></tr></thead>
+    <tbody>
+      {% for h in history %}<tr><td>{{ h.when }}</td><td>{{ h.what }}</td><td>{{ h.who }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="hint">Times are shown in {{ zone }}.</p>
+{% endblock %}

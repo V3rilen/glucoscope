@@ -1,5 +1,6 @@
 import { getPatientSettings, getLatestReading, getReadings, getStats } from '../models/dashboardModel.js';
-import { RANGES, isRange, readRange, safeZone, describeAge, formatDayClock } from '../lib/time.js';
+import { countPendingInvites } from '../models/careLinkModel.js';
+import { RANGES, isRange, readRange, safeZone, describeAge, formatDayClock, localDate } from '../lib/time.js';
 import { buildChart } from '../lib/chart.js';
 
 const STALE_MS = 15 * 60000;
@@ -47,8 +48,14 @@ export async function showDashboard(req, res, next) {
     ]);
 
     const base = `/patients/${patientId}/dashboard`;
+    const { isOwner } = req.patient;
     const view = {
       title: 'Dashboard',
+      isOwner,
+      patientName: req.patient.name,
+      // The invite count is the viewer's own; never shown on a dashboard viewed as a caregiver (T-022).
+      inviteCount: isOwner ? await countPendingInvites(patientId) : 0,
+      commentsHref: `/patients/${patientId}/days/${localDate(now, zone)}`,
       readingsHref: `/patients/${patientId}/readings`,
       zone,
       low,

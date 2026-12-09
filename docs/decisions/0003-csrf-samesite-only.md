@@ -28,6 +28,7 @@ The session cookie (`glucoscope.sid`) is `HttpOnly` with an **explicit** `SameSi
   1. Browsers that ignore `SameSite` (old ones) get no protection.
   2. A same-site attacker (another app, or XSS, on a sibling subdomain of the same registrable domain) is not stopped by `Lax`. The production registrable domain is chosen in T-006; it must not be a shared or tunnel domain such as `trycloudflare.com`.
   3. **Login and register CSRF:** a cross-site `POST /login` with the attacker's own credentials needs no cookie, so a victim can be signed into the attacker's account (and `POST /register` likewise while registration is open). The header shows the signed-in display name on every page, which is the user's only cue.
+  4. **Since T-022 (note, 2026-12-08): a CSRF can disclose data, not only change it.** A forged `POST /sharing/invites` naming the attacker's email, which the attacker then accepts, gives them ongoing read access to the victim's health data, through gaps 1 and 2 above. The owner chose to document this rather than add an `Origin`/`Sec-Fetch-Site` check (option B, `tasks/T-022.md`). The patient's "People who can see my data" list on `/sharing` shows every link and lets them stop it.
 - **Revisit when:** a sibling-subdomain app appears; a state-changing action must survive a cross-site `GET`; any cookie-authenticated endpoint is called from another origin; or there are real users beyond the owner and graders.
 - **Follow-ups:** the production domain check in T-006.
 

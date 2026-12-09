@@ -9,7 +9,7 @@ import os from "node:os";
 import { applyMigrations } from "../database/lib/migrator.js";
 
 const MIGRATIONS = path.resolve(import.meta.dirname, "../database/migrations");
-const TABLES = ["event_types", "events", "glucose_readings", "roles", "schema_migrations", "session", "site_settings", "users"];
+const TABLES = ["care_link_history", "care_links", "day_comments", "event_types", "events", "glucose_readings", "roles", "schema_migrations", "session", "site_settings", "users"];
 let client;
 
 before(async () => { client = await connectTestDatabase(); });
@@ -48,10 +48,10 @@ const failUser = (roleId, cols, named = false) => {
 };
 const addType = async (name = "Probe") => (await client.query("INSERT INTO event_types (name, unit) VALUES ($1, 'g') RETURNING id", [name])).rows[0].id;
 
-test("AC1 migrations create exactly the seven tables, and a rerun applies nothing", async () => {
+test("AC1 migrations create exactly the ten tables (seven in v1, three in T-022), and a rerun applies nothing", async () => {
   const tables = (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
   assert.deepEqual(tables, TABLES);
-  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5]);
+  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7]);
   assert.deepEqual(await applyMigrations(client, MIGRATIONS), [], "nothing pending on the second run");
   const invalid = await client.query("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid");
   assert.equal(invalid.rowCount, 0);
@@ -160,7 +160,11 @@ test("AC3 bounds accept their edge values and reject one past them", async () =>
 test("AC4 every foreign key has the reviewed ON DELETE rule, and deletes behave", async () => {
   const rules = (await client.query(`SELECT tbl || '.' || col || '=' || rule::text AS rule FROM (${ALL_FKS}) f ORDER BY 1`)).rows.map((r) => r.rule);
   // r = restrict, c = cascade, n = set null
-  assert.deepEqual(rules, ["events.event_type_id=r", "events.user_id=c", "glucose_readings.user_id=c", "users.role_id=r"]);
+  assert.deepEqual(rules, [
+    "care_link_history.care_link_id=c", "care_link_history.changed_by=n", "care_links.caregiver_id=c", "care_links.patient_id=c",
+    "day_comments.author_id=n", "day_comments.patient_id=c",
+    "events.event_type_id=r", "events.user_id=c", "glucose_readings.user_id=c", "users.role_id=r",
+  ]);
 
   await client.query("BEGIN");
   const roleId = await addRole();
@@ -178,7 +182,7 @@ test("AC4 every foreign key has the reviewed ON DELETE rule, and deletes behave"
 
 test("AC5 the updated_at trigger moves updated_at on every table that has the column", async () => {
   const withColumn = (await client.query("SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'updated_at' ORDER BY 1")).rows.map((r) => r.table_name);
-  assert.deepEqual(withColumn, ["events", "site_settings", "users"]);
+  assert.deepEqual(withColumn, ["care_links", "day_comments", "events", "site_settings", "users"]);
   const roleId = await addRole();
   const userId = await addUser(roleId);
   const typeId = await addType();
@@ -227,5 +231,43 @@ test("T-018 upload_secret_hash: hex-64 CHECK and a partial unique index", async 
   assert.equal(await failUser(roleId, { upload_secret_hash: good }, true), "23505 users_upload_secret_hash_key");
   const idx = await client.query("SELECT indexdef FROM pg_indexes WHERE indexname = 'users_upload_secret_hash_key'");
   assert.match(idx.rows[0].indexdef, /UNIQUE INDEX .* WHERE \(upload_secret_hash IS NOT NULL\)/);
+  await client.query("ROLLBACK");
+});
+
+test("T-022 care_links: one open link per pair (re-invite after it ends), no self link, named status checks", async () => {
+  await client.query("BEGIN");
+  const roleId = await addRole();
+  const p = await addUser(roleId, "p@example.test");
+  const c = await addUser(roleId, "c@example.test");
+  const link = (status) => failure("INSERT INTO care_links (patient_id, caregiver_id, status) VALUES ($1, $2, $3)", [p, c, status], true);
+  // failure() rolls back even a successful statement, so the rows that must stay are inserted directly.
+  const insert = (status) => client.query("INSERT INTO care_links (patient_id, caregiver_id, status) VALUES ($1, $2, $3)", [p, c, status]);
+  await insert("pending");
+  assert.equal(await link("pending"), "23505 care_links_open_unique");
+  assert.equal(await link("accepted"), "23505 care_links_open_unique");
+  await client.query("UPDATE care_links SET status = 'declined'");
+  await insert("pending"); // an ended pair can be invited again
+  assert.equal(await link("nope"), "23514 care_links_status_check");
+  assert.equal(await failure("INSERT INTO care_links (patient_id, caregiver_id, status) VALUES ($1, $1, 'pending')", [p], true), "23514 care_links_not_self");
+  const id = (await client.query("SELECT id FROM care_links LIMIT 1")).rows[0].id;
+  assert.equal(await failure("INSERT INTO care_link_history (care_link_id, to_status) VALUES ($1, 'nope')", [id], true), "23514 care_link_history_to_status_check");
+  // The trigger keeps updated_at on care_links too.
+  await client.query("UPDATE care_links SET updated_at = '2000-01-01T00:00:00Z'");
+  await client.query("UPDATE care_links SET status = status");
+  assert.equal((await client.query("SELECT bool_and(updated_at > '2000-01-01T00:00:00Z') AS moved FROM care_links")).rows[0].moved, true);
+  await client.query("ROLLBACK");
+});
+
+test("T-022 day_comments: body length 1-1000 and one row per author, day and text", async () => {
+  await client.query("BEGIN");
+  const roleId = await addRole();
+  const p = await addUser(roleId, "p@example.test");
+  const add = (body, date = "2026-01-15") => failure("INSERT INTO day_comments (patient_id, author_id, comment_date, body) VALUES ($1, $1, $2, $3)", [p, date, body], true);
+  assert.equal(await add(""), "23514 day_comments_body_length");
+  assert.equal(await add("x".repeat(1001)), "23514 day_comments_body_length");
+  assert.equal(await add("x".repeat(1000)), null);
+  await client.query("INSERT INTO day_comments (patient_id, author_id, comment_date, body) VALUES ($1, $1, '2026-01-15', $2)", [p, "x".repeat(1000)]);
+  assert.equal(await add("x".repeat(1000)), "23505 day_comments_once");
+  assert.equal(await add("x".repeat(1000), "2026-01-16"), null, "the same text on another day is fine");
   await client.query("ROLLBACK");
 });

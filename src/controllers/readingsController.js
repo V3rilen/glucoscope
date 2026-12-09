@@ -11,7 +11,8 @@ import { COPY, readReading } from '../middleware/validation/readings.js';
 import { safeZone, formatter, zonedToUtc, toLocalInput } from '../lib/time.js';
 
 // Fingerstick (manual) readings, R18–R23. Health data is read and written only through req.patient.id (I8).
-// These routes add, change and delete data, so they must stay owner-only when caregivers are added.
+// R18 is readable by an accepted caregiver (T-022): no add, edit or delete links then. R19–R23 are owner-only
+// (requireOwner in src/routes/readings.js).
 
 const PAGE_SIZE = 25;
 const EARLIEST = Date.UTC(2000, 0, 1);
@@ -79,6 +80,8 @@ export async function listReadings(req, res, next) {
     const href = base(req);
     return res.render('pages/readings', {
       title: 'Fingerstick readings',
+      isOwner: req.patient.isOwner,
+      patientName: req.patient.name,
       zone,
       page,
       addHref: `${href}/new`,
