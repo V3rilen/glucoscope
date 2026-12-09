@@ -1,11 +1,13 @@
 {% layout 'main' %}
 {% block content %}
   <h1>Dashboard</h1>
+  {% unless isOwner %}<p class="lead">Viewing {{ patientName }}'s data</p>{% endunless %}
+  {% if inviteCount > 0 %}<p class="flash flash--info">You have {{ inviteCount }} sharing invite{% if inviteCount != 1 %}s{% endif %}. <a href="/sharing">Review sharing invites</a></p>{% endif %}
 
   <nav aria-label="Time range" class="range-nav">
     {% for r in ranges %}<a href="{{ r.href }}"{% if r.current %} aria-current="page"{% endif %}>{{ r.label }}</a>{% endfor %}
   </nav>
-  <p class="dashboard-links"><a href="{{ readingsHref }}">Fingerstick readings</a> <a href="{{ readingsHref }}/new">Add a fingerstick</a></p>
+  <p class="dashboard-links"><a href="{{ readingsHref }}">Fingerstick readings</a>{% if isOwner %} <a href="{{ readingsHref }}/new">Add a fingerstick</a>{% endif %} <a href="{{ commentsHref }}">Comments for today</a></p>
 
   {% if current %}
     <section class="reading reading--{{ current.class.key }}" aria-labelledby="current-heading">
@@ -19,10 +21,10 @@
       {% if current.stale %}<p class="reading__stale">No reading in the last 15 minutes.</p>{% endif %}
     </section>
   {% else %}
-    <p class="lead">No CGM readings yet. <a href="/account">Set up xDrip+ uploads on your account page</a>, or <a href="{{ readingsHref }}/new">add a fingerstick</a>.</p>
+    <p class="lead">No CGM readings yet.{% if isOwner %} <a href="/account">Set up xDrip+ uploads on your account page</a>, or <a href="{{ readingsHref }}/new">add a fingerstick</a>.{% endif %}</p>
   {% endif %}
 
-  <p class="hint">Times are shown in {{ zone }}. <a href="/account#timezone">Change time zone</a></p>
+  <p class="hint">Times are shown in {{ zone }}.{% if isOwner %} <a href="/account#timezone">Change time zone</a>{% endif %}</p>
 
   {% if chart %}
     <figure class="chart">

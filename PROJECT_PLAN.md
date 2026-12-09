@@ -77,7 +77,7 @@ Confirmed defaults:
 
 - **The patient invites the caregiver.** Caregivers cannot request access.
 - Status flow: **pending → accepted / declined**, and **accepted → revoked**.
-- Every status change is written to a **history table** (who changed it, from/to status, when, optional note). This meets the rubric's "see status and view history" requirement.
+- Every status change is written to a **history table** (who changed it, from/to status, when; the optional note was dropped in T-022). The patient can also cancel a pending invite (status `cancelled`). This meets the rubric's "see status and view history" requirement.
 - Both people can see the current status and history of the link.
 
 Confirmed defaults:

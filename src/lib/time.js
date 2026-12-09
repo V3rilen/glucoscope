@@ -82,3 +82,23 @@ export function toLocalInput(date, zone) {
   const w = new Date(wallParts(date, zone));
   return w.toISOString().slice(0, 16);
 }
+
+// T-022 day comments. A day is a calendar date in the patient's zone, written 'YYYY-MM-DD'.
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// The date of an instant in a zone, as 'YYYY-MM-DD'.
+export const localDate = (date, zone) => toLocalInput(date, zone).slice(0, 10);
+
+// True for a string 'YYYY-MM-DD' that is a real calendar day (no 2026-02-30).
+export function isRealDate(value) {
+  const m = typeof value === 'string' ? DATE.exec(value) : null;
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.toISOString().slice(0, 10) === value;
+}
+
+// 'YYYY-MM-DD' moved by n days (calendar arithmetic, no zone involved).
+export function addDays(value, n) {
+  const [y, mo, d] = value.split('-').map(Number);
+  return new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10);
+}

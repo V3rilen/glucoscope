@@ -1,14 +1,15 @@
 {% layout 'main' %}
 {% block content %}
   <h1>Fingerstick readings</h1>
-  <p class="dashboard-links"><a href="{{ addHref }}">Add a fingerstick</a> <a href="{{ dashboardHref }}">Back to dashboard</a></p>
-  <p class="hint">Times are shown in {{ zone }}. <a href="/account#timezone">Change time zone</a></p>
+  {% unless isOwner %}<p class="lead">Viewing {{ patientName }}'s data</p>{% endunless %}
+  <p class="dashboard-links">{% if isOwner %}<a href="{{ addHref }}">Add a fingerstick</a> {% endif %}<a href="{{ dashboardHref }}">Back to dashboard</a></p>
+  <p class="hint">Times are shown in {{ zone }}.{% if isOwner %} <a href="/account#timezone">Change time zone</a>{% endif %}</p>
 
   {% if readings.size > 0 %}
     <table class="readings-table">
       <caption>Fingerstick readings</caption>
       <thead>
-        <tr><th scope="col" class="col-when">Date and time</th><th scope="col" class="col-mgdl">mg/dL</th><th scope="col">Notes</th><th scope="col" class="col-actions">Actions</th></tr>
+        <tr><th scope="col" class="col-when">Date and time</th><th scope="col" class="col-mgdl">mg/dL</th><th scope="col">Notes</th>{% if isOwner %}<th scope="col" class="col-actions">Actions</th>{% endif %}</tr>
       </thead>
       <tbody>
         {% for r in readings %}
@@ -16,7 +17,7 @@
             <td>{{ r.when }}</td>
             <td>{{ r.mgdl }}</td>
             <td class="notes">{{ r.notes }}</td>
-            <td>
+            {% if isOwner %}<td>
               <a href="{{ r.editHref }}">Edit</a>
               <details class="confirm">
                 <summary>Delete…</summary>
@@ -27,7 +28,7 @@
                   </form>
                 </div>
               </details>
-            </td>
+            </td>{% endif %}
           </tr>
         {% endfor %}
       </tbody>
@@ -35,7 +36,7 @@
   {% elsif page > 1 %}
     <p>No fingerstick readings on this page. <a href="{{ firstHref }}">Go to the first page</a></p>
   {% else %}
-    <p>No fingerstick readings yet. <a href="{{ addHref }}">Add a fingerstick</a></p>
+    <p>No fingerstick readings yet.{% if isOwner %} <a href="{{ addHref }}">Add a fingerstick</a>{% endif %}</p>
   {% endif %}
 
   {% if prevHref or nextHref %}

@@ -1,0 +1,84 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>Sharing</h1>
+
+  <h2 id="outgoing-heading">People who can see my data</h2>
+  <p class="hint">Invite someone by the email they use on Glucoscope. Once they accept, they can see your dashboard and fingerstick readings and comment on your days. They can't change your readings.</p>
+  {% if error %}
+    <div class="error-summary" role="alert">
+      <p>Please fix the following:</p>
+      <ul><li><a href="#invite-email">{{ error }}</a></li></ul>
+    </div>
+  {% endif %}
+  <form method="post" action="/sharing/invites" class="form">
+    <div class="field">
+      <label for="invite-email">Email address</label>
+      {% render 'field-error', id: 'invite-email-error', message: error %}
+      <input id="invite-email" name="email" type="email" autocomplete="off" maxlength="254" required value="{{ email }}"{% if error %} aria-invalid="true" aria-describedby="invite-email-error"{% endif %}>
+    </div>
+    <button type="submit">Send invite</button>
+  </form>
+
+  {% if outgoing.size > 0 %}
+    <table class="readings-table" aria-labelledby="outgoing-heading">
+      <thead><tr><th scope="col">Person</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {% for l in outgoing %}
+          <tr>
+            <td>{{ l.name }}{% if l.name != l.email %}<br><span class="hint">{{ l.email }}</span>{% endif %}</td>
+            <td>{{ l.statusLabel }}</td>
+            <td>
+              {% if l.status == 'pending' %}
+                <form method="post" action="{{ l.href }}/cancel"><button type="submit" class="link-button">Cancel invite<span class="visually-hidden"> to {{ l.name }}</span></button></form>
+              {% elsif l.status == 'accepted' %}
+                <details class="confirm">
+                  <summary>Stop sharing…<span class="visually-hidden"> with {{ l.name }}</span></summary>
+                  <div class="confirm__panel">
+                    <p>Stop sharing with {{ l.name }}? They will lose access right away.</p>
+                    <form method="post" action="{{ l.href }}/revoke"><button type="submit">Stop sharing</button></form>
+                  </div>
+                </details>
+              {% endif %}
+              <a href="{{ l.href }}">History<span class="visually-hidden"> with {{ l.name }}</span></a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>You haven't invited anyone yet.</p>
+  {% endif %}
+
+  <h2 id="incoming-heading">People I care for</h2>
+  {% if incoming.size > 0 %}
+    <table class="readings-table" aria-labelledby="incoming-heading">
+      <thead><tr><th scope="col">Person</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {% for l in incoming %}
+          <tr>
+            <td>{{ l.name }}<br><span class="hint">{{ l.email }}</span></td>
+            <td>{{ l.statusLabel }}</td>
+            <td>
+              {% if l.status == 'pending' %}
+                <form method="post" action="{{ l.href }}/accept"><button type="submit">Accept<span class="visually-hidden"> invite from {{ l.name }}</span></button></form>
+                <form method="post" action="{{ l.href }}/decline"><button type="submit" class="link-button">Decline<span class="visually-hidden"> invite from {{ l.name }}</span></button></form>
+              {% elsif l.status == 'accepted' %}
+                <a href="{{ l.dashboardHref }}">Open dashboard<span class="visually-hidden"> for {{ l.name }}</span></a>
+                <details class="confirm">
+                  <summary>Stop sharing…<span class="visually-hidden"> with {{ l.name }}</span></summary>
+                  <div class="confirm__panel">
+                    <p>Stop sharing with {{ l.name }}? You will lose access right away.</p>
+                    <form method="post" action="{{ l.href }}/revoke"><button type="submit">Stop sharing</button></form>
+                  </div>
+                </details>
+              {% endif %}
+              <a href="{{ l.href }}">History<span class="visually-hidden"> with {{ l.name }}</span></a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No one has shared their data with you.</p>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,21 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>Edit comment</h1>
+  {% if error %}
+    <div class="error-summary" role="alert">
+      <p>Please fix the following:</p>
+      <ul><li><a href="#comment-body">{{ error }}</a></li></ul>
+    </div>
+  {% endif %}
+  <form method="post" action="{{ action }}" class="form">
+    <div class="field">
+      <label for="comment-body">Comment</label>
+      {% render 'field-error', id: 'comment-body-error', message: error %}
+      <textarea id="comment-body" name="body" rows="3" maxlength="1000" required{% if error %} aria-invalid="true" aria-describedby="comment-body-error"{% endif %}>{{ body }}</textarea>
+    </div>
+    <div class="form-actions">
+      <button type="submit">Save changes</button>
+      <a href="{{ cancelHref }}">Cancel</a>
+    </div>
+  </form>
+{% endblock %}
