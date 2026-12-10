@@ -33,6 +33,12 @@ Run the guarded PostgreSQL integration suite with `npm run test:db`. It needs `T
 
 If the database is down at startup, the app retries 10 times and then exits 1; `/health` returns 503 only after the app is running. In production, set `NODE_ENV=production` and run `npm start`.
 
+## Database schema
+
+![Entity relationship diagram of the Glucoscope database](database/erd.svg)
+
+Generated from the migrated database with [SchemaSpy](https://schemaspy.org/) (the `schema_migrations` bookkeeping table is left out). To regenerate it, run `npm run db:up && npm run db:migrate`, then run the `schemaspy/schemaspy` Docker image against the `glucoscope` database with `-vizjs -noimplied -I "schema_migrations"` and copy `diagrams/summary/relationships.real.large.svg` to `database/erd.svg`. Column details are in [`docs/data-model.md`](docs/data-model.md).
+
 ## Accounts
 
 Create an account at `/register`. There is no admin sign-up: make the first admin by promoting an existing account (the role takes effect on the next page load):
