@@ -198,6 +198,9 @@ fieldset.field legend { padding: 0; font-weight: 600; }
 /* Radios keep their native size: .field input (full width, padding, border) is for text boxes. */
 fieldset.field label { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem; font-weight: 400; }
 fieldset.field input[type="radio"] { width: auto; margin: 0; padding: 0; border: 0; }
+/* A single checkbox sits beside its label text (T-027), like the radios above. */
+.field--check label { display: flex; align-items: center; gap: 0.5rem; }
+.field--check input[type="checkbox"] { width: auto; margin: 0; padding: 0; }
 .badge { display: inline-block; padding: 0 0.4rem; border: 1px solid var(--color-border); font-size: 0.8rem; font-weight: 400; vertical-align: middle; }
 .article-list { list-style: none; padding: 0; }
 .article-list li { padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); }

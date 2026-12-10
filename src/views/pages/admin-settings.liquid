@@ -1,0 +1,56 @@
+{% layout 'main' %}
+{% block content %}
+  {% render 'admin-nav', current: 'settings' %}
+  <h1>Site settings</h1>
+  <p class="hint">Defaults for everyone who hasn't set their own. Changes apply on the next page load. Glucose thresholds are always whole numbers in mg/dL, even when the default unit is mmol/L.</p>
+  {% if errors.default_target_low or errors.default_target_high or errors.urgent_low or errors.urgent_high or errors.default_units or errors.registration_open %}
+    <div class="error-summary" role="alert" tabindex="-1" id="error-summary">
+      <p>Please fix the following:</p>
+      <ul>
+        {% if errors.default_units %}<li><a href="#units-mgdl">{{ errors.default_units }}</a></li>{% endif %}
+        {% if errors.default_target_low %}<li><a href="#default_target_low">{{ errors.default_target_low }}</a></li>{% endif %}
+        {% if errors.default_target_high %}<li><a href="#default_target_high">{{ errors.default_target_high }}</a></li>{% endif %}
+        {% if errors.urgent_low %}<li><a href="#urgent_low">{{ errors.urgent_low }}</a></li>{% endif %}
+        {% if errors.urgent_high %}<li><a href="#urgent_high">{{ errors.urgent_high }}</a></li>{% endif %}
+        {% if errors.registration_open %}<li><a href="#registration_open">{{ errors.registration_open }}</a></li>{% endif %}
+      </ul>
+    </div>
+  {% endif %}
+  <form method="post" action="/admin/settings" class="form">
+    <fieldset class="field"{% if errors.default_units %} aria-describedby="units-error"{% endif %}>
+      <legend>Default units</legend>
+      {% render 'field-error', id: 'units-error', message: errors.default_units %}
+      <label><input id="units-mgdl" type="radio" name="default_units" value="mgdl"{% if values.default_units != 'mmol' %} checked{% endif %}> mg/dL</label>
+      <label><input type="radio" name="default_units" value="mmol"{% if values.default_units == 'mmol' %} checked{% endif %}> mmol/L</label>
+    </fieldset>
+    <div class="field">
+      <label for="default_target_low">Target low (mg/dL)</label>
+      {% render 'field-error', id: 'default_target_low-error', message: errors.default_target_low %}
+      <input id="default_target_low" name="default_target_low" type="text" inputmode="numeric" required maxlength="3" value="{{ values.default_target_low }}"{% if errors.default_target_low %} aria-invalid="true" aria-describedby="default_target_low-error"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="default_target_high">Target high (mg/dL)</label>
+      {% render 'field-error', id: 'default_target_high-error', message: errors.default_target_high %}
+      <input id="default_target_high" name="default_target_high" type="text" inputmode="numeric" required maxlength="3" value="{{ values.default_target_high }}"{% if errors.default_target_high %} aria-invalid="true" aria-describedby="default_target_high-error"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="urgent_low">Urgent low (mg/dL)</label>
+      {% render 'field-error', id: 'urgent_low-error', message: errors.urgent_low %}
+      <input id="urgent_low" name="urgent_low" type="text" inputmode="numeric" required maxlength="3" value="{{ values.urgent_low }}"{% if errors.urgent_low %} aria-invalid="true" aria-describedby="urgent_low-error"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="urgent_high">Urgent high (mg/dL)</label>
+      {% render 'field-error', id: 'urgent_high-error', message: errors.urgent_high %}
+      <input id="urgent_high" name="urgent_high" type="text" inputmode="numeric" required maxlength="3" value="{{ values.urgent_high }}"{% if errors.urgent_high %} aria-invalid="true" aria-describedby="urgent_high-error"{% endif %}>
+    </div>
+    <div class="field field--check">
+      {% render 'field-error', id: 'registration_open-error', message: errors.registration_open %}
+      <label><input id="registration_open" type="checkbox" name="registration_open" value="on"{% if values.registration_open %} checked{% endif %}{% if errors.registration_open %} aria-invalid="true" aria-describedby="registration_open-error"{% endif %}> Allow new people to create accounts</label>
+      <p class="hint">Untick this to close sign-up. People who already have an account can still sign in.</p>
+    </div>
+    <div class="form-actions">
+      <button type="submit">Save settings</button>
+      <a href="/admin/users">Cancel</a>
+    </div>
+  </form>
+{% endblock %}

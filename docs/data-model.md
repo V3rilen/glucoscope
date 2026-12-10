@@ -117,7 +117,8 @@ One row, `id = 1` (`CHECK (id = 1)`).
 | `updated_at` | `timestamptz` | `now()`; kept by trigger |
 - Ordered: `urgent_low < default_target_low < default_target_high < urgent_high`. Not personal.
 - `CHECK (id = 1)` stops a second row, **not a delete**. Without the row, the defaults that `users.target_* IS NULL` points to are missing until the next `db:seed`. App code must treat a missing row as an error, not as empty defaults.
-- A user's personal range is **not** checked against these urgent thresholds (a CHECK cannot reference another table): the settings and profile validators must.
+- A user's personal range is **not** checked against these urgent thresholds (a CHECK cannot reference another table). T-027 decision: the admin settings save does **not** check it either, so moving an urgent threshold can leave an existing personal range outside it; those ranges are left as they are (owner can ask for a check later).
+- **Writer (T-027):** `updateSettings` (admin only, R57), one `UPDATE … WHERE id = 1`; last write wins, no version column. **Readers:** `isRegistrationOpen` (R6, R7), `getSettings` (R56), `getPatientSettings` (the target range only, via `COALESCE`). `urgent_*` and `default_units` are stored but nothing reads them yet. The README's manual `UPDATE … registration_open` is now a fallback.
 
 #### `session` (connect-pg-simple)
 | Column | Type | Constraints |
