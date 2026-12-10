@@ -4,7 +4,7 @@
   <h1>Articles</h1>
   <p class="dashboard-links">
     {% if isAdmin %}<a href="/articles/create">New article</a>{% endif %}
-    {% if signedIn %}<a href="/articles/saved">Saved articles</a>{% endif %}
+    {% if signedIn %}<a href="/articles/saved">Saved articles</a> <a href="/articles/recommended">Recommended for you</a>{% endif %}
   </p>
 
   {% if articles.size > 0 %}

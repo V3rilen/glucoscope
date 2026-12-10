@@ -128,3 +128,18 @@ export async function countPendingInvites(caregiverId) {
   );
   return rows[0].n;
 }
+
+// T-024: the R44 picker. Active patients with an accepted link to this caregiver, and whether each
+// patient's list already holds this article (from any clinician).
+export async function listAcceptedPatients(caregiverId, articleId) {
+  const { rows } = await run(
+    'read',
+    `SELECT p.id, p.display_name, p.email,
+            EXISTS (SELECT 1 FROM article_recommendations r WHERE r.patient_id = p.id AND r.article_id = $2) AS recommended
+     FROM care_links l JOIN users p ON p.id = l.patient_id
+     WHERE l.caregiver_id = $1 AND l.status = 'accepted' AND p.is_active
+     ORDER BY p.display_name, p.id`,
+    [caregiverId, articleId],
+  );
+  return rows;
+}

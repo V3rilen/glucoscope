@@ -9,7 +9,7 @@ import os from "node:os";
 import { applyMigrations } from "../database/lib/migrator.js";
 
 const MIGRATIONS = path.resolve(import.meta.dirname, "../database/migrations");
-const TABLES = ["article_likes", "article_saves", "articles", "care_link_history", "care_links", "day_comments", "event_types", "events", "glucose_readings", "roles", "schema_migrations", "session", "site_settings", "users"];
+const TABLES = ["article_likes", "article_recommendations", "article_saves", "articles", "care_link_history", "care_links", "day_comments", "event_types", "events", "glucose_readings", "roles", "schema_migrations", "session", "site_settings", "users"];
 let client;
 
 before(async () => { client = await connectTestDatabase(); });
@@ -48,10 +48,10 @@ const failUser = (roleId, cols, named = false) => {
 };
 const addType = async (name = "Probe") => (await client.query("INSERT INTO event_types (name, unit) VALUES ($1, 'g') RETURNING id", [name])).rows[0].id;
 
-test("AC1 migrations create exactly the thirteen tables (seven in v1, three in T-022, three in T-023), and a rerun applies nothing", async () => {
+test("AC1 migrations create exactly the fourteen tables (seven in v1, three in T-022, three in T-023, one in T-024), and a rerun applies nothing", async () => {
   const tables = (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
   assert.deepEqual(tables, TABLES);
-  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   assert.deepEqual(await applyMigrations(client, MIGRATIONS), [], "nothing pending on the second run");
   const invalid = await client.query("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid");
   assert.equal(invalid.rowCount, 0);
@@ -161,7 +161,9 @@ test("AC4 every foreign key has the reviewed ON DELETE rule, and deletes behave"
   const rules = (await client.query(`SELECT tbl || '.' || col || '=' || rule::text AS rule FROM (${ALL_FKS}) f ORDER BY 1`)).rows.map((r) => r.rule);
   // r = restrict, c = cascade, n = set null
   assert.deepEqual(rules, [
-    "article_likes.article_id=c", "article_likes.user_id=c", "article_saves.article_id=c", "article_saves.user_id=c",
+    "article_likes.article_id=c", "article_likes.user_id=c",
+    "article_recommendations.article_id=c", "article_recommendations.clinician_id=n", "article_recommendations.patient_id=c",
+    "article_saves.article_id=c", "article_saves.user_id=c",
     "articles.author_id=n",
     "care_link_history.care_link_id=c", "care_link_history.changed_by=n", "care_links.caregiver_id=c", "care_links.patient_id=c",
     "day_comments.author_id=n", "day_comments.patient_id=c",
@@ -302,5 +304,9 @@ test("T-023 articles: slug, title, body and status checks; one save and one like
   await client.query("DELETE FROM users WHERE id = $1", [u]);
   assert.deepEqual((await client.query("SELECT author_id FROM articles")).rows, [{ author_id: null }]);
   assert.equal((await client.query("SELECT (SELECT count(*) FROM article_saves) + (SELECT count(*) FROM article_likes) AS n")).rows[0].n, "0");
+  // T-024: one recommendation per patient and article.
+  const p2 = await addUser(roleId);
+  await client.query("INSERT INTO article_recommendations (patient_id, article_id) VALUES ($1, $2)", [p2, id]);
+  assert.equal(await failure("INSERT INTO article_recommendations (patient_id, article_id) VALUES ($1, $2)", [p2, id], true), "23505 article_recommendations_pkey");
   await client.query("ROLLBACK");
 });

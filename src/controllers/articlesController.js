@@ -9,20 +9,28 @@ import {
   addMark,
   removeMark,
   listSaved,
+  recommend,
+  unrecommend,
+  listRecommended,
 } from '../models/articleModel.js';
+import { listAcceptedPatients } from '../models/careLinkModel.js';
 import { getTimezone } from '../models/userModel.js';
 import { notFound } from '../middleware/errorHandler.js';
 import { COPY, SLUG_PATTERN, readArticle } from '../middleware/validation/articles.js';
 import { formatter, safeZone } from '../lib/time.js';
 import { renderMarkdown } from '../lib/markdown.js';
 
-// R43–R51 (T-023). Anyone reads published articles; signed-in users save and like them; admins write.
+// R43–R54 (T-023, T-024). Anyone reads published articles; signed-in users save and like them; admins write;
+// clinicians recommend them to linked patients.
 // The admin view depends only on req.user.role === 'admin' (from loadUser), never on the request.
 // Flashes are fixed copy (I10).
 
 const MAX_INT = 2147483647;
 const LIST = '/articles';
 const isAdmin = (req) => req.user?.role === 'admin';
+const isClinician = (req) => req.user?.role === 'clinician';
+const ID_PATTERN = /^[1-9]\d{0,9}$/;
+const toId = (raw) => (typeof raw === 'string' && ID_PATTERN.test(raw) && Number(raw) <= MAX_INT ? Number(raw) : null);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // Dates in the viewer's zone when signed in, else the site's default zone (users.timezone default).
@@ -33,12 +41,10 @@ async function dateFormatter(req) {
 
 // :articleId is an integer id; anything else is the normal 404, with no query.
 export function requireArticleId(req, res, next) {
-  const raw = req.params.articleId;
-  if (typeof raw === 'string' && /^[1-9]\d{0,9}$/.test(raw) && Number(raw) <= MAX_INT) {
-    req.articleId = Number(raw);
-    return next();
-  }
-  return notFound(req, res, next);
+  const id = toId(req.params.articleId);
+  if (id === null) return notFound(req, res, next);
+  req.articleId = id;
+  return next();
 }
 
 // R43
@@ -73,7 +79,12 @@ export async function showArticle(req, res, next) {
     const a = await getBySlug(slug, req.user?.id ?? null);
     const admin = isAdmin(req);
     if (!a || (a.status !== 'published' && !admin)) return notFound(req, res, next);
-    const fmt = await dateFormatter(req);
+    const published = a.status === 'published';
+    // T-024: the clinician's picker; the query runs only for a clinician on a published article.
+    const [fmt, patients] = await Promise.all([
+      dateFormatter(req),
+      isClinician(req) && published ? listAcceptedPatients(req.user.id, a.id) : null,
+    ]);
     const base = `${LIST}/${a.id}`;
     return res.render('pages/article', {
       title: a.title,
@@ -90,6 +101,11 @@ export async function showArticle(req, res, next) {
       bodyHtml: renderMarkdown(a.body),
       signedIn: Boolean(req.user),
       editHref: admin ? `${base}/edit` : null,
+      recommend: patients && {
+        action: `${base}/recommend`,
+        patients: patients.map((p) => ({ id: p.id, label: `${p.display_name} (${p.email})`, recommended: p.recommended })),
+        allRecommended: patients.length > 0 && patients.every((p) => p.recommended),
+      },
     });
   } catch (err) {
     return next(err);
@@ -109,6 +125,53 @@ export async function showSaved(req, res, next) {
         removeAction: `${LIST}/${a.id}/unsave`,
       })),
     });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// R53 (T-024): the viewer's own recommended, published articles.
+export async function showRecommended(req, res, next) {
+  try {
+    const [rows, fmt] = await Promise.all([listRecommended(req.user.id), dateFormatter(req)]);
+    return res.render('pages/articles-recommended', {
+      title: 'Recommended for you',
+      articles: rows.map((a) => ({
+        title: a.title,
+        href: `${LIST}/${a.slug}`,
+        by: a.clinician_name ?? 'Deleted account',
+        when: fmt.format(a.created_at),
+        removeAction: `${LIST}/${a.id}/unrecommend`,
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// R52 (T-024): a clinician recommends to a linked patient. The clinician is always req.user.id; the link
+// rule is in the insert. Every non-insert (repeat, no link, malformed id, draft) gets the same fixed copy.
+const NOTHING_CHANGED =
+  "Nothing changed. That patient may already have this article, or isn't sharing with you now. Check the Sharing page to see who is sharing with you.";
+
+export async function recommendAction(req, res, next) {
+  try {
+    const patientId = toId(req.body?.patientId);
+    const added = patientId !== null && (await recommend(patientId, req.user.id, req.articleId));
+    if (added) req.flash('success', 'Article recommended.');
+    else req.flash('info', NOTHING_CHANGED);
+    const slug = await getPublishedSlug(req.articleId);
+    return res.redirect(303, slug ? `${LIST}/${slug}` : LIST);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// R54 (T-024): the patient removes one of their own. Idempotent.
+export async function unrecommendAction(req, res, next) {
+  try {
+    if (await unrecommend(req.user.id, req.articleId)) req.flash('success', 'Removed from recommended articles.');
+    return res.redirect(303, `${LIST}/recommended`);
   } catch (err) {
     return next(err);
   }

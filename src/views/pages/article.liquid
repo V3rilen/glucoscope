@@ -25,5 +25,28 @@
     {% else %}
       <p><a href="/login">Sign in to save or like this article</a></p>
     {% endif %}
+    {% if recommend %}
+      <section aria-labelledby="recommend-heading">
+        <h2 id="recommend-heading">Recommend to a patient</h2>
+        {% if recommend.patients.size == 0 %}
+          <p class="hint">Patients who share their data with you on the Sharing page appear here.</p>
+        {% elsif recommend.allRecommended %}
+          <p class="hint">Every patient who shares with you already has this article.</p>
+        {% else %}
+          <form method="post" action="{{ recommend.action }}" class="form">
+            <div class="field">
+              <label for="recommend-patient">Patient</label>
+              <select id="recommend-patient" name="patientId" required>
+                <option value="">Choose a patient</option>
+                {% for p in recommend.patients %}
+                  <option value="{{ p.id }}"{% if p.recommended %} disabled{% endif %}>{{ p.label }}{% if p.recommended %} — already recommended{% endif %}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="form-actions"><button type="submit">Recommend</button></div>
+          </form>
+        {% endif %}
+      </section>
+    {% endif %}
   {% endunless %}
 {% endblock %}

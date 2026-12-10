@@ -118,3 +118,44 @@ export async function listSaved(userId) {
   );
   return rows;
 }
+
+// T-024: clinician recommendations. $2 (the clinician) is always req.user.id. The link rule is in the
+// insert's WHERE: an accepted link from an active patient to this clinician, and a published article.
+// Returns true only when a row was inserted (false: a repeat, no such link, or a draft or gone).
+export async function recommend(patientId, clinicianId, articleId) {
+  const { rowCount } = await run(
+    'write',
+    `INSERT INTO article_recommendations (patient_id, article_id, clinician_id)
+     SELECT l.patient_id, a.id, l.caregiver_id
+     FROM care_links l JOIN users p ON p.id = l.patient_id JOIN articles a ON a.id = $3
+     WHERE l.patient_id = $1 AND l.caregiver_id = $2 AND l.status = 'accepted' AND p.is_active
+       AND a.status = 'published'
+     ON CONFLICT (patient_id, article_id) DO NOTHING`,
+    [patientId, clinicianId, articleId],
+  );
+  return rowCount === 1;
+}
+
+// The patient removes one of their own. Returns true when a row was deleted.
+export async function unrecommend(patientId, articleId) {
+  const { rowCount } = await run('write', 'DELETE FROM article_recommendations WHERE patient_id = $1 AND article_id = $2', [
+    patientId,
+    articleId,
+  ]);
+  return rowCount === 1;
+}
+
+// This patient's recommended, published articles, newest first, with the recommender's name (null: deleted).
+export async function listRecommended(patientId) {
+  const { rows } = await run(
+    'read',
+    `SELECT a.id, a.title, a.slug, r.created_at, c.display_name AS clinician_name
+     FROM article_recommendations r
+     JOIN articles a ON a.id = r.article_id
+     LEFT JOIN users c ON c.id = r.clinician_id
+     WHERE r.patient_id = $1 AND a.status = 'published'
+     ORDER BY r.created_at DESC, a.id DESC`,
+    [patientId],
+  );
+  return rows;
+}
