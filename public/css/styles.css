@@ -187,3 +187,19 @@ button[type="submit"]:not(.link-button) { padding: 0.5rem 1.25rem; border: 0; ba
 .comments { list-style: none; padding: 0; }
 .comments li { padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); }
 .comments .comment__body { white-space: pre-line; overflow-wrap: anywhere; margin: 0.25rem 0; }
+
+/* T-023: articles. */
+.admin-nav { display: flex; gap: 1rem; margin-bottom: 1rem; }
+.admin-nav [aria-current="page"] { font-weight: 700; text-decoration: none; }
+.form--wide { max-width: 48rem; }
+.form--wide textarea, .form--wide input[type="text"] { width: 100%; }
+fieldset.field { border: 0; padding: 0; }
+fieldset.field label { display: block; }
+.badge { display: inline-block; padding: 0 0.4rem; border: 1px solid var(--color-border); font-size: 0.8rem; font-weight: 400; vertical-align: middle; }
+.article-list { list-style: none; padding: 0; }
+.article-list li { padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); }
+.article-list__title { margin: 0; font-size: 1.15rem; }
+.article { max-width: 48rem; }
+.article__body { overflow-wrap: anywhere; }
+.article__body pre { overflow-x: auto; }
+.article-actions { display: flex; gap: 0.75rem; margin: 1.5rem 0; }

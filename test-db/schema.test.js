@@ -9,7 +9,7 @@ import os from "node:os";
 import { applyMigrations } from "../database/lib/migrator.js";
 
 const MIGRATIONS = path.resolve(import.meta.dirname, "../database/migrations");
-const TABLES = ["care_link_history", "care_links", "day_comments", "event_types", "events", "glucose_readings", "roles", "schema_migrations", "session", "site_settings", "users"];
+const TABLES = ["article_likes", "article_saves", "articles", "care_link_history", "care_links", "day_comments", "event_types", "events", "glucose_readings", "roles", "schema_migrations", "session", "site_settings", "users"];
 let client;
 
 before(async () => { client = await connectTestDatabase(); });
@@ -48,10 +48,10 @@ const failUser = (roleId, cols, named = false) => {
 };
 const addType = async (name = "Probe") => (await client.query("INSERT INTO event_types (name, unit) VALUES ($1, 'g') RETURNING id", [name])).rows[0].id;
 
-test("AC1 migrations create exactly the ten tables (seven in v1, three in T-022), and a rerun applies nothing", async () => {
+test("AC1 migrations create exactly the thirteen tables (seven in v1, three in T-022, three in T-023), and a rerun applies nothing", async () => {
   const tables = (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
   assert.deepEqual(tables, TABLES);
-  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual(await applyMigrations(client, MIGRATIONS), [], "nothing pending on the second run");
   const invalid = await client.query("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid");
   assert.equal(invalid.rowCount, 0);
@@ -161,6 +161,8 @@ test("AC4 every foreign key has the reviewed ON DELETE rule, and deletes behave"
   const rules = (await client.query(`SELECT tbl || '.' || col || '=' || rule::text AS rule FROM (${ALL_FKS}) f ORDER BY 1`)).rows.map((r) => r.rule);
   // r = restrict, c = cascade, n = set null
   assert.deepEqual(rules, [
+    "article_likes.article_id=c", "article_likes.user_id=c", "article_saves.article_id=c", "article_saves.user_id=c",
+    "articles.author_id=n",
     "care_link_history.care_link_id=c", "care_link_history.changed_by=n", "care_links.caregiver_id=c", "care_links.patient_id=c",
     "day_comments.author_id=n", "day_comments.patient_id=c",
     "events.event_type_id=r", "events.user_id=c", "glucose_readings.user_id=c", "users.role_id=r",
@@ -182,7 +184,7 @@ test("AC4 every foreign key has the reviewed ON DELETE rule, and deletes behave"
 
 test("AC5 the updated_at trigger moves updated_at on every table that has the column", async () => {
   const withColumn = (await client.query("SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'updated_at' ORDER BY 1")).rows.map((r) => r.table_name);
-  assert.deepEqual(withColumn, ["care_links", "day_comments", "events", "site_settings", "users"]);
+  assert.deepEqual(withColumn, ["articles", "care_links", "day_comments", "events", "site_settings", "users"]);
   const roleId = await addRole();
   const userId = await addUser(roleId);
   const typeId = await addType();
@@ -269,5 +271,36 @@ test("T-022 day_comments: body length 1-1000 and one row per author, day and tex
   await client.query("INSERT INTO day_comments (patient_id, author_id, comment_date, body) VALUES ($1, $1, '2026-01-15', $2)", [p, "x".repeat(1000)]);
   assert.equal(await add("x".repeat(1000)), "23505 day_comments_once");
   assert.equal(await add("x".repeat(1000), "2026-01-16"), null, "the same text on another day is fine");
+  await client.query("ROLLBACK");
+});
+
+test("T-023 articles: slug, title, body and status checks; one save and one like per user and article; trigger", async () => {
+  await client.query("BEGIN");
+  const roleId = await addRole();
+  const u = await addUser(roleId, "u@example.test");
+  const add = (slug, { title = "T", body = "B", status = "draft" } = {}) =>
+    failure("INSERT INTO articles (author_id, title, slug, body, status) VALUES ($1, $2, $3, $4, $5)", [u, title, slug, body, status], true);
+  for (const bad of ["", "Upper", "a--b", "-a", "a-", "a b", "a".repeat(81)]) assert.equal(await add(bad), "23514 articles_slug_format", bad);
+  assert.equal(await add("a".repeat(80)), null);
+  assert.equal(await add("ok", { title: "" }), "23514 articles_title_length");
+  assert.equal(await add("ok", { title: "t".repeat(151) }), "23514 articles_title_length");
+  assert.equal(await add("ok", { title: "t".repeat(150) }), null);
+  assert.equal(await add("ok", { body: "" }), "23514 articles_body_length");
+  assert.equal(await add("ok", { body: "b".repeat(20001) }), "23514 articles_body_length");
+  assert.equal(await add("ok", { body: "b".repeat(20000) }), null);
+  assert.equal(await add("ok", { status: "nope" }), "23514 articles_status_check");
+  const id = (await client.query("INSERT INTO articles (author_id, title, slug, body) VALUES ($1, 'T', 'taken', 'B') RETURNING id", [u])).rows[0].id;
+  assert.equal(await add("taken"), "23505 articles_slug_key");
+  for (const table of ["article_saves", "article_likes"]) {
+    await client.query(`INSERT INTO ${table} (user_id, article_id) VALUES ($1, $2)`, [u, id]);
+    assert.equal(await failure(`INSERT INTO ${table} (user_id, article_id) VALUES ($1, $2)`, [u, id], true), `23505 ${table}_pkey`);
+  }
+  await client.query("UPDATE articles SET updated_at = '2000-01-01T00:00:00Z'");
+  await client.query("UPDATE articles SET title = 'T2'");
+  assert.equal((await client.query("SELECT updated_at > '2000-01-01T00:00:00Z' AS moved FROM articles")).rows[0].moved, true);
+  // Deleting the author keeps the article (SET NULL) and removes their saves and likes (CASCADE).
+  await client.query("DELETE FROM users WHERE id = $1", [u]);
+  assert.deepEqual((await client.query("SELECT author_id FROM articles")).rows, [{ author_id: null }]);
+  assert.equal((await client.query("SELECT (SELECT count(*) FROM article_saves) + (SELECT count(*) FROM article_likes) AS n")).rows[0].n, "0");
   await client.query("ROLLBACK");
 });

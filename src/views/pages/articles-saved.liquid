@@ -1,0 +1,21 @@
+{% layout 'main' %}
+{% block content %}
+  <p class="dashboard-links"><a href="/articles">Back to articles</a></p>
+  <h1>Saved articles</h1>
+  {% if articles.size > 0 %}
+    <ul class="article-list">
+      {% for a in articles %}
+        <li>
+          <h2 class="article-list__title"><a href="{{ a.href }}">{{ a.title }}</a></h2>
+          <p class="hint">Updated {{ a.updated }}</p>
+          <form method="post" action="{{ a.removeAction }}">
+            <input type="hidden" name="from" value="saved">
+            <button type="submit">Remove from saved<span class="visually-hidden">: {{ a.title }}</span></button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>You haven't saved any articles yet.</p>
+  {% endif %}
+{% endblock %}

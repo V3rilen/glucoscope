@@ -169,7 +169,8 @@ Privacy note: Cloudflare decrypts traffic at its edge, so health data passes thr
 | `care_links` | id, patient_id, caregiver_id, status, created_at, updated_at; unique(patient, caregiver) | both users → **CASCADE** |
 | `care_link_history` | id, care_link_id, from_status, to_status, changed_by, changed_at, note | link → **CASCADE**; changed_by → **SET NULL** |
 | `day_comments` | id, patient_id, author_id, comment_date, body, created_at, updated_at | patient → **CASCADE**; author → **SET NULL** |
-| `articles` | id, author_id, title, slug, body, category, status (draft/published), timestamps | author → **SET NULL** |
+| `articles` | id, author_id, title, slug, body (Markdown), status (draft/published), timestamps; no categories (T-023) | author → **SET NULL** |
+| `article_saves`, `article_likes` | user_id, article_id, created_at (T-023) | both → **CASCADE** |
 | `site_settings` | key, value (or one typed row): default target range, default units, low/high thresholds, registration open | |
 | `support_tickets` | id, user_id, assigned_to, subject, status, timestamps | user → **CASCADE**; assigned_to → **SET NULL** |
 | `ticket_messages` | id, ticket_id, author_id, body, created_at | ticket → **CASCADE**; author → **SET NULL** |
@@ -178,7 +179,7 @@ Privacy note: Cloudflare decrypts traffic at its edge, so health data passes thr
 ## 11. Admin Content & Control
 
 ### Decided for now (open to change)
-- **Help Center articles**: CRUD, categories, draft/published, slug URLs (`/help/:slug`). The first article should be "Connect xDrip+ to Glucoscope".
+- **Articles** (built in T-023): admin CRUD at `/articles/create` and `/articles/:id/edit`, Markdown bodies, draft/published, public slug URLs (`/articles/:slug`), save and like; no categories (owner, 2026-12-09). The first article is "Connect xDrip+ to Glucoscope". Clinician recommendations: T-024.
 - **Site-wide defaults**: default target range, default units, and the low/high thresholds used for color bands.
 - **Lookup lists**: the carbs/insulin/exercise event types in manual entry forms, plus optional insulin names. Admin edits show up in the forms right away.
 - **Registration**: open to anyone for now. The student will probably close it later, so it should be a `registration_open` site setting rather than a code change.
@@ -199,7 +200,7 @@ Privacy note: Cloudflare decrypts traffic at its edge, so health data passes thr
 - Site announcements/banners
 - Invite-only registration with admin-generated codes
 - Audit log of admin actions
-- Separate FAQ (could just be an article category)
+- Separate FAQ (could just be an article)
 
 ## 12. Rubric Deliverables Checklist
 
@@ -211,7 +212,7 @@ Privacy note: Cloudflare decrypts traffic at its edge, so health data passes thr
 - [ ] Admin-managed dynamic content: articles, defaults, lookup lists ✔ (designed)
 - [ ] User-submitted content with view/edit/delete + validation: manual entries + day comments ✔ (designed)
 - [ ] Admin dashboard: users/roles, content, tickets, operational data
-- [ ] Dynamic routes (e.g. `/readings/:id`, `/patients/:id/dashboard`, `/help/:slug`), layouts/partials, query params for filtering/sorting/pagination
+- [ ] Dynamic routes (e.g. `/readings/:id`, `/patients/:id/dashboard`, `/articles/:slug`), layouts/partials, query params for filtering/sorting/pagination
 
 ## 13. Proposed (not yet decided)
 

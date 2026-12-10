@@ -1,0 +1,23 @@
+{% layout 'main' %}
+{% block content %}
+  {% if isAdmin %}{% render 'admin-nav', current: 'articles' %}{% endif %}
+  <h1>Articles</h1>
+  <p class="dashboard-links">
+    {% if isAdmin %}<a href="/articles/create">New article</a>{% endif %}
+    {% if signedIn %}<a href="/articles/saved">Saved articles</a>{% endif %}
+  </p>
+
+  {% if articles.size > 0 %}
+    <ul class="article-list">
+      {% for a in articles %}
+        <li>
+          <h2 class="article-list__title"><a href="{{ a.href }}">{{ a.title }}</a>{% if a.isDraft %} <span class="badge">Draft</span>{% endif %}</h2>
+          <p class="hint">Updated {{ a.updated }} · {{ a.likes }}{% if isAdmin %} · {{ a.saves }}{% endif %}</p>
+          {% if a.editHref %}<a href="{{ a.editHref }}">Edit<span class="visually-hidden"> {{ a.title }}</span></a>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No articles yet.</p>
+  {% endif %}
+{% endblock %}

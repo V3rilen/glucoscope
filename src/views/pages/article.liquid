@@ -1,0 +1,29 @@
+{% layout 'main' %}
+{% block content %}
+  <p class="dashboard-links"><a href="/articles">Back to articles</a>{% if editHref %} <a href="{{ editHref }}">Edit</a>{% endif %}</p>
+  {% if article.isDraft %}<p class="flash flash--info">Draft — only admins can see this.</p>{% endif %}
+  <article class="article">
+    <h1>{{ article.title }}</h1>
+    <p class="hint">Updated {{ article.updated }} · {{ article.likes }}</p>
+    {%- comment -%}
+      The only `raw` in the app (contracts.md I2). bodyHtml is src/lib/markdown.js output: typed HTML
+      escaped, unsafe links refused, images off. Never use `raw` anywhere else.
+    {%- endcomment -%}
+    <div class="article__body">{{ bodyHtml | raw }}</div>
+  </article>
+
+  {% unless article.isDraft %}
+    {% if signedIn %}
+      <div class="article-actions">
+        <form method="post" action="{{ article.saveAction }}">
+          <button type="submit">{% if article.saved %}Remove from saved{% else %}Save{% endif %}</button>
+        </form>
+        <form method="post" action="{{ article.likeAction }}">
+          <button type="submit">{% if article.liked %}Unlike{% else %}Like{% endif %}</button>
+        </form>
+      </div>
+    {% else %}
+      <p><a href="/login">Sign in to save or like this article</a></p>
+    {% endif %}
+  {% endunless %}
+{% endblock %}

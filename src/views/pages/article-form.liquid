@@ -1,0 +1,54 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>{{ heading }}</h1>
+  {% if errors.title or errors.slug or errors.status or errors.body %}
+    <div class="error-summary" role="alert">
+      <p>Please fix the following:</p>
+      <ul>
+        {% if errors.title %}<li><a href="#title">{{ errors.title }}</a></li>{% endif %}
+        {% if errors.slug %}<li><a href="#slug">{{ errors.slug }}</a></li>{% endif %}
+        {% if errors.status %}<li><a href="#status-draft">{{ errors.status }}</a></li>{% endif %}
+        {% if errors.body %}<li><a href="#body">{{ errors.body }}</a></li>{% endif %}
+      </ul>
+    </div>
+  {% endif %}
+  <form method="post" action="{{ action }}" class="form form--wide">
+    <div class="field">
+      <label for="title">Title</label>
+      {% render 'field-error', id: 'title-error', message: errors.title %}
+      <input id="title" name="title" type="text" required maxlength="150" value="{{ values.title }}"{% if errors.title %} aria-invalid="true" aria-describedby="title-error"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="slug">Web address</label>
+      <p class="hint" id="slug-hint">/articles/your-address. Leave blank to make one from the title.</p>
+      {% render 'field-error', id: 'slug-error', message: errors.slug %}
+      <input id="slug" name="slug" type="text" maxlength="80" value="{{ values.slug }}" aria-describedby="slug-hint{% if errors.slug %} slug-error{% endif %}"{% if errors.slug %} aria-invalid="true"{% endif %}>
+    </div>
+    <fieldset class="field">
+      <legend>Status</legend>
+      {% render 'field-error', id: 'status-error', message: errors.status %}
+      <label><input id="status-draft" type="radio" name="status" value="draft"{% if values.status != 'published' %} checked{% endif %}> Draft (only admins can see it)</label>
+      <label><input type="radio" name="status" value="published"{% if values.status == 'published' %} checked{% endif %}> Published</label>
+    </fieldset>
+    <div class="field">
+      <label for="body">Article</label>
+      <p class="hint" id="body-hint">Markdown: **bold**, lists, links, and headings starting at ## (the title is the page heading). HTML is not allowed.</p>
+      {% render 'field-error', id: 'body-error', message: errors.body %}
+      <textarea id="body" name="body" rows="16" maxlength="20000" required aria-describedby="body-hint{% if errors.body %} body-error{% endif %}"{% if errors.body %} aria-invalid="true"{% endif %}>{{ values.body }}</textarea>
+    </div>
+    <div class="form-actions">
+      <button type="submit">{% if deleteAction %}Save changes{% else %}Create article{% endif %}</button>
+      <a href="{{ cancelHref }}">Cancel</a>
+    </div>
+  </form>
+
+  {% if deleteAction %}
+    <details class="confirm">
+      <summary>Delete article…</summary>
+      <div class="confirm__panel">
+        <p>Delete "{{ deleteTitle }}"? Its saves and likes are deleted too. To hide it instead, set it to Draft.</p>
+        <form method="post" action="{{ deleteAction }}"><button type="submit">Delete article</button></form>
+      </div>
+    </details>
+  {% endif %}
+{% endblock %}
