@@ -1,6 +1,8 @@
 import { ROLE_NAMES, listUsers, getUser, setRole, setActive, deleteUser } from '../models/adminUserModel.js';
 import { hasUploadSecret, revokeUploadSecret } from '../models/uploadSecretModel.js';
 import { getTimezone } from '../models/userModel.js';
+import { getSettings, updateSettings } from '../models/siteSettingsModel.js';
+import { readSettings } from '../middleware/validation/siteSettings.js';
 import { formatter, safeZone } from '../lib/time.js';
 
 // R24–R30 (T-017): admin user management. Account metadata only, never health data (I8).
@@ -123,6 +125,54 @@ export async function deleteAccount(req, res, next) {
   try {
     if ((await deleteUser(req.target.id)) > 0) req.flash('success', 'Account deleted.');
     return res.redirect(303, LIST);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// R56, R57 (T-027): the site defaults. A missing row is the plain error below, never a blank form (fails closed).
+const SETTINGS = '/admin/settings';
+
+const settingsPage = (res, status, { values, errors = {} }) =>
+  res.status(status).render('pages/admin-settings', {
+    title: Object.keys(errors).length ? 'Error: Site settings' : 'Site settings',
+    values,
+    errors,
+  });
+
+export async function showSettings(req, res, next) {
+  try {
+    let s;
+    try {
+      s = await getSettings();
+    } catch (err) {
+      err.status = 500;
+      err.publicMessage = 'Site settings are missing. Run the database seed, then reload.';
+      throw err;
+    }
+    return settingsPage(res, 200, {
+      values: {
+        default_units: s.default_units,
+        default_target_low: String(s.default_target_low),
+        default_target_high: String(s.default_target_high),
+        urgent_low: String(s.urgent_low),
+        urgent_high: String(s.urgent_high),
+        registration_open: s.registration_open === true,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// Sets absolute values on the one row, so a repeat is harmless (last write wins).
+export async function saveSettings(req, res, next) {
+  try {
+    const { ok, errors, values, settings } = readSettings(req.body);
+    if (!ok) return settingsPage(res, 422, { values, errors });
+    await updateSettings(settings);
+    req.flash('success', 'Site settings saved.');
+    return res.redirect(303, SETTINGS);
   } catch (err) {
     return next(err);
   }

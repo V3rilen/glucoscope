@@ -9,10 +9,12 @@ import {
   enableAccount,
   revokeSecret,
   deleteAccount,
+  showSettings,
+  saveSettings,
 } from '../controllers/adminController.js';
 import { requireRole } from '../middleware/auth.js';
 
-// R24–R30 (T-017). The gate covers every /admin path, unknown ones included, before any :userId check.
+// R24–R30 (T-017), R56–R57 (T-027). The gate covers every /admin path, unknown ones included, before any :userId check.
 const router = Router();
 router.use('/admin', requireRole('admin'));
 
@@ -24,5 +26,8 @@ router.post('/admin/users/:userId/disable', ...write, disableAccount);
 router.post('/admin/users/:userId/enable', ...write, enableAccount);
 router.post('/admin/users/:userId/upload-secret/revoke', ...write, revokeSecret);
 router.post('/admin/users/:userId/delete', ...write, deleteAccount);
+
+router.get('/admin/settings', showSettings);
+router.post('/admin/settings', saveSettings);
 
 export default router;
