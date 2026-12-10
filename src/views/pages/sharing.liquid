@@ -3,8 +3,8 @@
   <h1>Sharing</h1>
 
   <h2 id="outgoing-heading">People who can see my data</h2>
-  <p class="hint">Invite someone by the email they use on Glucoscope. Once they accept, they can see your dashboard and fingerstick readings and comment on your days. They can't change your readings.</p>
-  {% if error %}
+  <p class="hint">Invite someone by the email they use on Glucoscope. Once they accept, they can see your dashboard and fingerstick readings and comment on your days. They can't change your readings. To share with a clinician, ask them to send you a care link.</p>
+  {% if errorFor == 'invite' %}
     <div class="error-summary" role="alert">
       <p>Please fix the following:</p>
       <ul><li><a href="#invite-email">{{ error }}</a></li></ul>
@@ -13,8 +13,8 @@
   <form method="post" action="/sharing/invites" class="form">
     <div class="field">
       <label for="invite-email">Email address</label>
-      {% render 'field-error', id: 'invite-email-error', message: error %}
-      <input id="invite-email" name="email" type="email" autocomplete="off" maxlength="254" required value="{{ email }}"{% if error %} aria-invalid="true" aria-describedby="invite-email-error"{% endif %}>
+      {% if errorFor == 'invite' %}{% render 'field-error', id: 'invite-email-error', message: error %}{% endif %}
+      <input id="invite-email" name="email" type="email" autocomplete="off" maxlength="254" required value="{% if errorFor == 'invite' %}{{ email }}{% endif %}"{% if errorFor == 'invite' %} aria-invalid="true" aria-describedby="invite-email-error"{% endif %}>
     </div>
     <button type="submit">Send invite</button>
   </form>
@@ -28,8 +28,11 @@
             <td>{{ l.name }}{% if l.name != l.email %}<br><span class="hint">{{ l.email }}</span>{% endif %}</td>
             <td>{{ l.statusLabel }}</td>
             <td>
-              {% if l.status == 'pending' %}
+              {% if l.status == 'pending' and l.sentByMe %}
                 <form method="post" action="{{ l.href }}/cancel"><button type="submit" class="link-button">Cancel invite<span class="visually-hidden"> to {{ l.name }}</span></button></form>
+              {% elsif l.status == 'pending' %}
+                <form method="post" action="{{ l.href }}/accept"><button type="submit">Accept<span class="visually-hidden"> care link from {{ l.name }}</span></button></form>
+                <form method="post" action="{{ l.href }}/decline"><button type="submit" class="link-button">Decline<span class="visually-hidden"> care link from {{ l.name }}</span></button></form>
               {% elsif l.status == 'accepted' %}
                 <details class="confirm">
                   <summary>Stop sharing…<span class="visually-hidden"> with {{ l.name }}</span></summary>
@@ -50,16 +53,35 @@
   {% endif %}
 
   <h2 id="incoming-heading">People I care for</h2>
+  {% if isClinician %}
+    <p class="hint">Send a care link to a patient by the email they use on Glucoscope. Once they accept, you can see their dashboard and fingerstick readings and comment on their days.</p>
+    {% if errorFor == 'patient' %}
+      <div class="error-summary" role="alert">
+        <p>Please fix the following:</p>
+        <ul><li><a href="#patient-email">{{ error }}</a></li></ul>
+      </div>
+    {% endif %}
+    <form method="post" action="/sharing/patient-invites" class="form">
+      <div class="field">
+        <label for="patient-email">Patient's email address</label>
+        {% if errorFor == 'patient' %}{% render 'field-error', id: 'patient-email-error', message: error %}{% endif %}
+        <input id="patient-email" name="email" type="email" autocomplete="off" maxlength="254" required value="{% if errorFor == 'patient' %}{{ email }}{% endif %}"{% if errorFor == 'patient' %} aria-invalid="true" aria-describedby="patient-email-error"{% endif %}>
+      </div>
+      <button type="submit">Invite a patient</button>
+    </form>
+  {% endif %}
   {% if incoming.size > 0 %}
     <table class="readings-table" aria-labelledby="incoming-heading">
       <thead><tr><th scope="col">Person</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
       <tbody>
         {% for l in incoming %}
           <tr>
-            <td>{{ l.name }}<br><span class="hint">{{ l.email }}</span></td>
+            <td>{{ l.name }}{% if l.name != l.email %}<br><span class="hint">{{ l.email }}</span>{% endif %}</td>
             <td>{{ l.statusLabel }}</td>
             <td>
-              {% if l.status == 'pending' %}
+              {% if l.status == 'pending' and l.sentByMe %}
+                <form method="post" action="{{ l.href }}/cancel"><button type="submit" class="link-button">Cancel request<span class="visually-hidden"> to {{ l.name }}</span></button></form>
+              {% elsif l.status == 'pending' %}
                 <form method="post" action="{{ l.href }}/accept"><button type="submit">Accept<span class="visually-hidden"> invite from {{ l.name }}</span></button></form>
                 <form method="post" action="{{ l.href }}/decline"><button type="submit" class="link-button">Decline<span class="visually-hidden"> invite from {{ l.name }}</span></button></form>
               {% elsif l.status == 'accepted' %}

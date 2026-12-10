@@ -51,7 +51,7 @@ const addType = async (name = "Probe") => (await client.query("INSERT INTO event
 test("AC1 migrations create exactly the fourteen tables (seven in v1, three in T-022, three in T-023, one in T-024), and a rerun applies nothing", async () => {
   const tables = (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
   assert.deepEqual(tables, TABLES);
-  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.deepEqual(await applyMigrations(client, MIGRATIONS), [], "nothing pending on the second run");
   const invalid = await client.query("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid");
   assert.equal(invalid.rowCount, 0);
@@ -238,7 +238,7 @@ test("T-018 upload_secret_hash: hex-64 CHECK and a partial unique index", async 
   await client.query("ROLLBACK");
 });
 
-test("T-022 care_links: one open link per pair (re-invite after it ends), no self link, named status checks", async () => {
+test("T-022 care_links: one open link per pair (re-invite after it ends), no self link, named status checks; T-025 invited_by", async () => {
   await client.query("BEGIN");
   const roleId = await addRole();
   const p = await addUser(roleId, "p@example.test");
@@ -253,6 +253,9 @@ test("T-022 care_links: one open link per pair (re-invite after it ends), no sel
   await insert("pending"); // an ended pair can be invited again
   assert.equal(await link("nope"), "23514 care_links_status_check");
   assert.equal(await failure("INSERT INTO care_links (patient_id, caregiver_id, status) VALUES ($1, $1, 'pending')", [p], true), "23514 care_links_not_self");
+  // T-025: who sent it; a row that doesn't name it is a patient's invite (every row before 0010 was).
+  assert.deepEqual((await client.query("SELECT DISTINCT invited_by FROM care_links")).rows, [{ invited_by: "patient" }]);
+  assert.equal(await failure("INSERT INTO care_links (patient_id, caregiver_id, status, invited_by) VALUES ($2, $1, 'pending', 'admin')", [p, c], true), "23514 care_links_invited_by_check");
   const id = (await client.query("SELECT id FROM care_links LIMIT 1")).rows[0].id;
   assert.equal(await failure("INSERT INTO care_link_history (care_link_id, to_status) VALUES ($1, 'nope')", [id], true), "23514 care_link_history_to_status_check");
   // The trigger keeps updated_at on care_links too.

@@ -1,6 +1,7 @@
 import { query } from './db.js';
 
-// Caregiver links (T-022). Every status change is one statement: the UPDATE (or INSERT) feeds the
+// Caregiver links (T-022). T-025: invited_by records who sent the invite ('patient' or 'caregiver');
+// the recipient accepts or declines, the sender cancels. Every status change is one statement: the UPDATE (or INSERT) feeds the
 // history INSERT through a CTE, so the change and its history row commit together. Status values are
 // literals in the SQL, never bound. The actor rule is in the WHERE clause, so the wrong person, the
 // wrong state or a repeat changes 0 rows.
@@ -17,15 +18,16 @@ async function run(what, text, params) {
   }
 }
 
-// Creates a pending link when the email is another active account with no open link to this patient.
+// Creates a pending link when the email is another active account, not a clinician (T-025: clinicians
+// send their own; see requestCare), with no open link to this patient.
 // Returns true when a link was created. Callers must reply the same way either way (no account discovery).
 export async function invite(patientId, email) {
   const { rowCount } = await run(
     'invite',
     `WITH l AS (
-       INSERT INTO care_links (patient_id, caregiver_id, status)
-       SELECT $1::int, id, 'pending' FROM users
-       WHERE lower(email) = lower($2) AND is_active AND id <> $1::int
+       INSERT INTO care_links (patient_id, caregiver_id, status, invited_by)
+       SELECT $1::int, u.id, 'pending', 'patient' FROM users u JOIN roles r ON r.id = u.role_id
+       WHERE lower(u.email) = lower($2) AND u.is_active AND u.id <> $1::int AND r.name <> 'clinician'
        ON CONFLICT (patient_id, caregiver_id) WHERE status IN ('pending', 'accepted') DO NOTHING
        RETURNING id
      )
@@ -36,11 +38,35 @@ export async function invite(patientId, email) {
   return rowCount === 1;
 }
 
+// T-025: a clinician sends a care link to a patient (R55). The caller passes req.user.id as the
+// caregiver; the clinician role is enforced by the route guard only. Any role can be the patient.
+// Same reply rule as invite.
+export async function requestCare(caregiverId, email) {
+  const { rowCount } = await run(
+    'request',
+    `WITH l AS (
+       INSERT INTO care_links (patient_id, caregiver_id, status, invited_by)
+       SELECT u.id, $1::int, 'pending', 'caregiver' FROM users u
+       WHERE lower(u.email) = lower($2) AND u.is_active AND u.id <> $1::int
+       ON CONFLICT (patient_id, caregiver_id) WHERE status IN ('pending', 'accepted') DO NOTHING
+       RETURNING id
+     )
+     INSERT INTO care_link_history (care_link_id, from_status, to_status, changed_by)
+     SELECT id, NULL, 'pending', $1::int FROM l`,
+    [caregiverId, email],
+  );
+  return rowCount === 1;
+}
+
+// Who sent the invite and who answers it (T-025): the rule follows invited_by, never the role.
+const RECIPIENT = `((invited_by = 'patient' AND caregiver_id = $2) OR (invited_by = 'caregiver' AND patient_id = $2))`;
+const SENDER = `((invited_by = 'patient' AND patient_id = $2) OR (invited_by = 'caregiver' AND caregiver_id = $2))`;
+
 // One statement per transition; the actor rule names who may make it.
 const TRANSITIONS = Object.freeze({
-  accept: { from: 'pending', to: 'accepted', actor: 'caregiver_id = $2' },
-  decline: { from: 'pending', to: 'declined', actor: 'caregiver_id = $2' },
-  cancel: { from: 'pending', to: 'cancelled', actor: 'patient_id = $2' },
+  accept: { from: 'pending', to: 'accepted', actor: RECIPIENT },
+  decline: { from: 'pending', to: 'declined', actor: RECIPIENT },
+  cancel: { from: 'pending', to: 'cancelled', actor: SENDER },
   revoke: { from: 'accepted', to: 'revoked', actor: '(patient_id = $2 OR caregiver_id = $2)' },
 });
 export const ACTIONS = Object.freeze(Object.keys(TRANSITIONS));
@@ -64,13 +90,13 @@ export async function transition(action, linkId, userId) {
 }
 
 // The Sharing page: links where the user is the patient (outgoing) or the caregiver (incoming).
-// Callers show the caregiver's name on outgoing links only when the status is accepted or revoked
+// Callers hide the recipient's name from the sender until the status is accepted or revoked
 // (revoked comes only from accepted), so an invite never reveals the invitee's name
 // (accepted gap: the row itself shows the account exists).
 export async function listForUser(userId) {
   const { rows } = await run(
     'read',
-    `SELECT l.id, l.status, l.patient_id, l.caregiver_id, l.updated_at,
+    `SELECT l.id, l.status, l.invited_by, l.patient_id, l.caregiver_id, l.updated_at,
             p.display_name AS patient_name, p.email AS patient_email,
             c.display_name AS caregiver_name, c.email AS caregiver_email
      FROM care_links l
@@ -87,7 +113,7 @@ export async function listForUser(userId) {
 export async function getForUser(linkId, userId) {
   const { rows } = await run(
     'read',
-    `SELECT l.id, l.status, l.patient_id, l.caregiver_id,
+    `SELECT l.id, l.status, l.invited_by, l.patient_id, l.caregiver_id,
             p.display_name AS patient_name, p.email AS patient_email,
             c.display_name AS caregiver_name, c.email AS caregiver_email
      FROM care_links l
@@ -120,11 +146,14 @@ export async function findAcceptedPatient(patientId, caregiverId) {
   return rows[0]?.display_name ?? null;
 }
 
-export async function countPendingInvites(caregiverId) {
+// Pending invites this user has to answer (T-025: as the recipient, whichever side sent it).
+export async function countPendingInvites(userId) {
   const { rows } = await run(
     'read',
-    `SELECT count(*)::int AS n FROM care_links WHERE caregiver_id = $1 AND status = 'pending'`,
-    [caregiverId],
+    `SELECT count(*)::int AS n FROM care_links
+     WHERE status = 'pending'
+       AND ((invited_by = 'patient' AND caregiver_id = $1) OR (invited_by = 'caregiver' AND patient_id = $1))`,
+    [userId],
   );
   return rows[0].n;
 }
