@@ -1,0 +1,20 @@
+{% layout 'main' %}
+{% block content %}
+  <p class="dashboard-links"><a href="/articles">Back to articles</a></p>
+  <h1>Recommended for you</h1>
+  {% if articles.size > 0 %}
+    <ul class="article-list">
+      {% for a in articles %}
+        <li>
+          <h2 class="article-list__title"><a href="{{ a.href }}">{{ a.title }}</a></h2>
+          <p class="hint">Recommended by {{ a.by }} on {{ a.when }}</p>
+          <form method="post" action="{{ a.removeAction }}">
+            <button type="submit">Remove<span class="visually-hidden">: {{ a.title }}</span></button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No articles have been recommended to you yet.</p>
+  {% endif %}
+{% endblock %}
