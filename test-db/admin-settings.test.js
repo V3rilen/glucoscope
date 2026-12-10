@@ -41,6 +41,7 @@ test("AC1 an admin sees the form filled with the stored values and the nav marks
   assert.match(res.body, /value="mmol" checked/);
   assert.doesNotMatch(res.body, /name="registration_open"[^>]* checked/);
   assert.match(res.body, /href="\/admin\/settings" aria-current="page"/);
+  assert.match(res.body, /<div class="field field--check">/);
   assert.match(res.body, /Allow new people to create accounts/);
   assert.match(res.body, /<a href="\/admin\/users">Cancel<\/a>/);
   assert.match(res.body, /<legend>Default units<\/legend>/);

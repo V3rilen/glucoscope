@@ -43,7 +43,7 @@
       {% render 'field-error', id: 'urgent_high-error', message: errors.urgent_high %}
       <input id="urgent_high" name="urgent_high" type="text" inputmode="numeric" required maxlength="3" value="{{ values.urgent_high }}"{% if errors.urgent_high %} aria-invalid="true" aria-describedby="urgent_high-error"{% endif %}>
     </div>
-    <div class="field">
+    <div class="field field--check">
       {% render 'field-error', id: 'registration_open-error', message: errors.registration_open %}
       <label><input id="registration_open" type="checkbox" name="registration_open" value="on"{% if values.registration_open %} checked{% endif %}{% if errors.registration_open %} aria-invalid="true" aria-describedby="registration_open-error"{% endif %}> Allow new people to create accounts</label>
       <p class="hint">Untick this to close sign-up. People who already have an account can still sign in.</p>
