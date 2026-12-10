@@ -7,6 +7,7 @@ import readingRoutes from './readings.js';
 import adminRoutes from './admin.js';
 import sharingRoutes from './sharing.js';
 import commentRoutes from './comments.js';
+import articleRoutes from './articles.js';
 
 const router = Router();
 
@@ -19,5 +20,6 @@ router.use(readingRoutes);
 router.use(adminRoutes);
 router.use(sharingRoutes);
 router.use(commentRoutes);
+router.use(articleRoutes);
 
 export default router;

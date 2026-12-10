@@ -23,7 +23,7 @@ after(async () => { await client?.end(); });
 
 const snapshot = async () => {
   const out = {};
-  for (const [table, order] of [["roles", "id"], ["site_settings", "id"], ["event_types", "id"]]) {
+  for (const [table, order] of [["roles", "id"], ["site_settings", "id"], ["event_types", "id"], ["articles", "id"]]) {
     out[table] = (await client.query(`SELECT * FROM ${table} ORDER BY ${order}`)).rows;
   }
   return out;
@@ -39,6 +39,8 @@ test("seed writes exactly the reviewed default rows", async () => {
   const { updated_at, ...settings } = snap.site_settings[0];
   assert.ok(updated_at instanceof Date);
   assert.deepEqual(settings, { id: 1, default_units: "mgdl", default_target_low: 70, default_target_high: 180, urgent_low: 54, urgent_high: 250, registration_open: true });
+  // T-023: one published starter article with no author.
+  assert.deepEqual(snap.articles.map((a) => [a.title, a.slug, a.status, a.author_id]), [["Connect xDrip+ to Glucoscope", "connect-xdrip-to-glucoscope", "published", null]]);
 });
 
 test("seed run twice changes nothing, ids included", async () => {
@@ -113,5 +115,6 @@ test("the CLI golden path works on the real files: reset --yes, migrate, seed", 
   assert.equal(await count("roles"), 3);
   assert.equal(await count("event_types"), 3);
   assert.equal(await count("site_settings"), 1);
+  assert.equal(await count("articles"), 1);
   assert.equal(await count("users"), 0);
 });

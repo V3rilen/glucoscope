@@ -1,5 +1,6 @@
 {% layout 'main' %}
 {% block content %}
+  {% render 'admin-nav', current: 'users' %}
   <h1>Users</h1>
   <form method="get" action="/admin/users" role="search" class="form">
     <div class="field">
