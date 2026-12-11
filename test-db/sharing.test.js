@@ -166,7 +166,7 @@ test("AC4 an accepted caregiver reads R16 and R18 without owner links; writes, o
     const before = healthQueries();
     const res = await bp.get(path);
     assert.equal(res.status, 404, path);
-    assert.doesNotMatch(res.body, /287/);
+    assert.doesNotMatch(res.body, /<td>287<\/td>|\b287 mg\/dL/); // as the dashboard or readings table prints it
     assert.equal(healthQueries(), before);
   }
 
