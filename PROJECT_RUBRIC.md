@@ -97,7 +97,7 @@ Your project must show evidence that you understand and can implement:
     pgAdmin showing your tables and relationships
 13. User Roles: Explanation of each role and what they can do
 14. Test Account Credentials: Username or email for one account of each role type, do
-    not include the password in the README, but use P@$$w0rd! for all users
+    not include the password in the README
 15. Known Limitations: Any features you did not complete or bugs you are aware of
     Additionally, your GitHub repository must show:
     • Minimum 15 substantial commits (not simple one-line fixes)
