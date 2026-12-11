@@ -17,7 +17,7 @@
         <form method="post" action="{{ actions.start }}"><button type="submit">Mark in progress</button></form>
       {% endif %}
       {% if actions.complete %}
-        <details class="confirm">
+        <details class="confirm" name="ticket-status">
           <summary>Mark completed…</summary>
           <div class="confirm__panel">
             <p>Mark this ticket completed? The user can't reply after this. This can't be undone.</p>
@@ -26,7 +26,7 @@
         </details>
       {% endif %}
       {% if actions.wontComplete %}
-        <details class="confirm">
+        <details class="confirm" name="ticket-status">
           <summary>Won't complete…</summary>
           <div class="confirm__panel">
             <p>Mark this ticket won't complete? The user can't reply after this. This can't be undone.</p>

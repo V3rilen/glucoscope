@@ -211,5 +211,12 @@ fieldset.field input[type="radio"] { width: auto; margin: 0; padding: 0; border:
 .article-actions { display: flex; gap: 0.75rem; margin: 1.5rem 0; }
 /* T-028: the admin status controls on a ticket page. */
 .ticket-actions { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
-/* The two confirm toggles look like the "Mark in progress" button (owner, 2026-12-11); the confirm panel is unchanged. */
+/* The two confirm toggles look like the "Mark in progress" button (owner, 2026-12-11). */
 .ticket-actions .confirm summary { display: inline-block; padding: 0.5rem 1.25rem; border: 1px solid transparent; background: var(--color-brand); color: #fff; text-decoration: none; }
+/* The confirm panel floats below the row of buttons, so opening it never moves the buttons beside it (owner, 2026-12-11);
+   name="ticket-status" on the <details> keeps only one open at a time. */
+/* Phones keep the panel in the normal flow, so it never reaches past the screen edge (WCAG 1.4.10). */
+@media (min-width: 40rem) {
+  .ticket-actions { position: relative; }
+  .ticket-actions .confirm__panel { position: absolute; top: 100%; left: 0; z-index: 1; width: 22rem; max-width: 100%; }
+}
