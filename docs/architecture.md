@@ -1,6 +1,6 @@
 # Architecture — Glucoscope
 
-> **Status:** mostly **descriptive** of the week-1 scaffold. Sections marked **Planned** describe owner decisions recorded in `PROJECT_PLAN.md` that are not built yet. Facts found in neither the code nor the plan are written `UNKNOWN — needs human confirmation`, each with a follow-up task.
+> **Status:** **descriptive** of the code on `main` (refreshed in T-031). Sections marked **Planned** describe owner decisions recorded in `PROJECT_PLAN.md` that are not built yet. Facts found in neither the code nor the plan are written `UNKNOWN — needs human confirmation`, each with a follow-up task.
 >
 > Exact contracts (routes, env vars, signatures, invariants) live in [`contracts.md`](./contracts.md). This file explains the shape of the system and why it is that way.
 
@@ -8,7 +8,19 @@
 
 Glucoscope is a self-hosted, server-rendered web app for viewing blood glucose data from a CGM (uploaded by xDrip+) and sharing it with caregivers (`PROJECT_PLAN.md` § 1). It is a CSE 340 final project.
 
-**What exists today:** a single Node.js process running an Express 5 app that renders LiquidJS templates and holds a PostgreSQL connection pool. It serves a home page, a `/health` check, one stylesheet, and 404 and error pages. There are no users, no stored data, and no xDrip+ endpoint yet.
+**What exists today:** a single Node.js process running an Express 5 app that renders LiquidJS templates and holds a PostgreSQL connection pool. Verified against `src/routes/*.js`, `src/middleware/session.js`, `src/models/*.js` and `database/migrations/` (T-031). It serves:
+
+- **Accounts and sessions:** register, sign in and sign out (`routes/auth.js`); passwords hashed with `bcryptjs` (`models/userModel.js`); `express-session` with a PostgreSQL store, a 7-day rolling cookie that is `httpOnly`, `SameSite=Lax` and `secure` in production (`middleware/session.js`, ADR 0003); an account page with a per-user time zone and an xDrip+ upload secret (`routes/account.js`).
+- **Roles:** `admin`, `clinician` and `user` (seeded in `database/seed.sql`), enforced by `requireLogin`, `requireRole` and `requirePatientAccess` (`middleware/`). Health data is shown only to its owner and to someone with an accepted care link; no role bypasses that (`middleware/patientAccess.js`).
+- **xDrip+ endpoint:** `POST /api/v1/entries`, authenticated by the per-user upload secret and mounted above the form parser and the session (`routes/api.js`, `src/app.js`, ADR 0004).
+- **Dashboard and readings:** a patient dashboard with the current reading, an SVG chart and basic stats (`routes/dashboard.js`), a paginated list of manual fingerstick readings, with add, edit and delete by the owner (`routes/readings.js`).
+- **Sharing:** patients invite caregivers and clinicians send care-link requests; each link moves through pending, accepted, declined, cancelled or revoked with a history, and an accepted link gives read-only access plus day comments (`routes/sharing.js`, `routes/comments.js`, `models/careLinkModel.js`).
+- **Articles:** admin-written Markdown articles at `/articles`, which signed-in users can save and like and clinicians can recommend to patients (`routes/articles.js`).
+- **Support tickets:** users file bug, feature and help tickets at `/support`; admins answer them at `/admin/tickets` and move them through open, in progress, completed or won't complete (`routes/tickets.js`, `routes/admin.js`, `models/ticketModel.js`).
+- **Admin:** user list, role change, disable, enable, upload-secret revoke and account delete under `/admin/users`, and the site defaults at `/admin/settings` (`routes/admin.js`).
+- **Also:** a landing page at `/`, `GET /health`, one stylesheet, and 404 and error pages.
+
+The `events` and `event_types` tables exist (`database/migrations/`) but no code reads or writes them.
 
 ### Components (all in one process)
 
@@ -20,7 +32,7 @@ Glucoscope is a self-hosted, server-rendered web app for viewing blood glucose d
 | Controllers | `src/controllers/*.js` (home, auth, account, dashboard, readings, admin, sharing, comments, articles, tickets, api) | Handle requests, call models, render views |
 | Pure helpers | `src/lib/` (`xdripEntries.js`, `time.js`, `chart.js`, `markdown.js`) | No I/O: article Markdown to safe HTML (T-023, the XSS boundary for I2's one exception), xDrip+ entry parsing, time zones and ranges (and reading a form's local time in a zone, T-020), the dashboard chart (numbers and labels; the template writes the SVG) |
 | Models | `src/models/db.js` | PostgreSQL pool, `query`, `checkConnection`, `withClient`, `waitForDatabase`, `DatabaseStartupError` (`contracts.md` § 5) |
-| Middleware | `src/middleware/errorHandler.js` | 404 handler and the global error handler |
+| Middleware | `src/middleware/` (`auth.js`, `errorHandler.js`, `flash.js`, `loadUser.js`, `patientAccess.js`, `session.js`, `uploadAuth.js`, `validation/`) | Sign-in and role guards, patient-access check, session, flash messages, current-user loading, xDrip+ upload-secret check, form validation rules, and the 404 and global error handlers |
 | Views | `src/views/layouts`, `src/views/pages`, `src/views/partials` | LiquidJS templates. All HTML is rendered on the server. |
 | Static assets | `public/` | Served at the site root. Today only `css/styles.css`. |
 | Operator CLIs (separate processes) | `database/migrate.js`, `database/seed.js`, `database/reset.js`, `database/lib/` | `db:migrate`, `db:seed`, `db:reset`: run by hand, never by the app (`contracts.md` § 5). SQL lives in `database/migrations/`, `database/seed.sql`, `database/seed-test.sql`. |
@@ -41,7 +53,7 @@ A request passes through the middleware chain in `contracts.md` § 2. Static fil
 ## 2. Trust boundaries and security model
 
 ### Data classification
-- **Health data** (`glucose_readings` and `events`, tables created by T-013; since T-018 the xDrip+ upload writes `glucose_readings`; day comments are planned) is **sensitive**. The owner's rule is that admins never see it (`PROJECT_PLAN.md` § 3; `contracts.md` § 9 I8).
+- **Health data** (`glucose_readings` and `events`, tables created by T-013; since T-018 the xDrip+ upload writes `glucose_readings`; since T-022 day comments are written to `day_comments`) is **sensitive**. The owner's rule is that admins never see it (`PROJECT_PLAN.md` § 3; `contracts.md` § 9 I8).
 - **Personal account data** (`users.email`, `display_name`, `timezone`; table created by T-013, written since T-015): this is PII.
 - **Public site content** (T-023): `articles` (written by admins, readable by anyone once published). Who saved or liked an article (`article_saves`, `article_likes`) is personal: shown only to that user; everyone else, admins included, sees counts (`data-model.md` § 2). A clinician's recommendations to a linked patient (`article_recommendations`, T-024) are personal: the list is the patient's; the clinician sees only whether a linked patient already has an article.
 - **Support tickets** (T-028): `support_tickets`, `ticket_messages`, `ticket_history`. Free text a user chooses to send to the admins; personal, shown to the filer and to admins only (another user, admins on the user routes included, gets 404). It may hold anything the user types, so the form says admins will read it; it is not I8 health data (`data-model.md` § 2).
@@ -151,7 +163,7 @@ Logging is `console.log` / `console.error` to stdout and stderr only. The pool l
 | Runtime | Node.js **≥ 22.9.0** (`engines`) | in code | `--env-file-if-exists`, `import.meta.dirname` |
 | Framework | Express **5.3.0** | in code | Course requirement |
 | Views | LiquidJS **10.30.1**, server-rendered, no client framework | in code | Course allows EJS or Liquid; rubric requires SSR |
-| Charts | Server-generated inline SVG, no client chart library | planned | Keeps everything SSR |
+| Charts | Server-generated inline SVG, no client chart library | in use (`src/lib/chart.js`, T-019) | Keeps everything SSR |
 | Database | PostgreSQL via `pg` **8.23.1** | driver in code, no schema yet | `TIMESTAMPTZ`, window and percentile functions, `ON CONFLICT`, constraints |
 | Auth | `express-session` + `bcryptjs` + `connect-pg-simple` (+ `express-validator`) | **installed (T-015)**; bcryptjs is pure JavaScript, the owner's choice over native `bcrypt` | Rubric requires sessions, not JWT |
 | Package manager | npm (`package-lock.json`, lockfileVersion 3) | in code | — |
