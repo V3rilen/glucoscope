@@ -95,7 +95,7 @@ for (const [name, override, copy] of badForms) {
   });
 }
 
-test("register accepts exactly 8 and 72 byte passwords and P@$$w0rd! (AC2)", async () => {
+test("register accepts exactly 8 and 72 byte passwords and Test-Pass#42 (AC2)", async () => {
   for (const password of ["12345678", "a".repeat(72), PASSWORD]) {
     const res = await t0.newBrowser().post("/register", form({ password, confirmPassword: password }));
     assert.equal(res.status, 303, password);

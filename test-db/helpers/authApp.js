@@ -10,7 +10,7 @@ import { startServer } from "../../test/helpers/server.js";
 
 const DB = path.resolve(import.meta.dirname, "../../database");
 export const TEST_SECRET = "test-only-session-secret-0123456789abcdef";
-export const PASSWORD = "P@$$w0rd!";
+export const PASSWORD = "Test-Pass#42";
 
 export async function startAuthApp({ nodeEnv = "test" } = {}) {
   const testUrl = await guardedTestUrl();

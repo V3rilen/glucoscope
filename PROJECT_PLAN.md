@@ -204,7 +204,7 @@ Privacy note: Cloudflare decrypts traffic at its edge, so health data passes thr
 
 ## 12. Rubric Deliverables Checklist
 
-- [ ] README: description, ERD image, roles explanation, one test account per role (password `P@$$w0rd!`, not written in README), known limitations
+- [ ] README: description, ERD image, roles explanation, one test account per role (password not written in README), known limitations
 - [ ] GitHub repo with **15+ substantial commits**: repo created and pushed ✔
 - [ ] Deployment on own server with production PostgreSQL + env vars, no dev-only code in prod
 - [ ] Multi-stage workflow with status + history: caregiver access ✔ (designed)

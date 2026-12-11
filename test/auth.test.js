@@ -71,7 +71,7 @@ async function validate(body) {
 }
 
 test('validation copy and byte limits (AC2)', async () => {
-  const ok = { email: ' a@example.test ', displayName: ' Ann ', password: 'P@$$w0rd!', confirmPassword: 'P@$$w0rd!' };
+  const ok = { email: ' a@example.test ', displayName: ' Ann ', password: 'Test-Pass#42', confirmPassword: 'Test-Pass#42' };
   const good = await validate(ok);
   assert.ok(good.ok);
   assert.deepEqual(good.values, { email: 'a@example.test', displayName: 'Ann' });
