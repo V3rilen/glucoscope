@@ -8,6 +8,7 @@ import adminRoutes from './admin.js';
 import sharingRoutes from './sharing.js';
 import commentRoutes from './comments.js';
 import articleRoutes from './articles.js';
+import ticketRoutes from './tickets.js';
 
 const router = Router();
 
@@ -21,5 +22,6 @@ router.use(adminRoutes);
 router.use(sharingRoutes);
 router.use(commentRoutes);
 router.use(articleRoutes);
+router.use(ticketRoutes);
 
 export default router;

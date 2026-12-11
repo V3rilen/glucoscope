@@ -7,6 +7,7 @@
       {% if currentUser %}
         <a href="/dashboard">Dashboard</a>
         <a href="/sharing">Sharing</a>
+        <a href="/support">Support</a>
         <span class="site-header__user">{{ currentUser.displayName }}</span>
         <a href="/account">Account</a>
         {% if currentUser.role == 'admin' %}<a href="/admin/users">Admin</a>{% endif %}

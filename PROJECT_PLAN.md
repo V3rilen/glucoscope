@@ -185,7 +185,7 @@ Privacy note: Cloudflare decrypts traffic at its edge, so health data passes thr
 - **Registration**: open to anyone for now. The student will probably close it later, so it should be a `registration_open` site setting rather than a code change.
 
 ### Decided for now, open to change: support tickets
-- Status flow: **open → assigned → resolved**, with a user-visible status and message thread.
+- Status flow: **open → in progress → completed | won't complete**, with a user-visible status, message thread and status history; no person is assigned (owner, 2026-12-11; built in T-028).
 - Covers the rubric's "view and respond to user submissions" requirement. If tickets are dropped, something else must cover it (e.g. a contact form with replies).
 
 ### Required by the rubric
