@@ -62,6 +62,7 @@ test('GET / renders the home page through the main layout (R1, § 4)', async () 
   assert.match(res.body, /<a class="site-header__brand" href="\/">Glucoscope<\/a>/);
   assert.match(res.body, /<nav aria-label="Main">\s*<a href="\/">Home<\/a>/);
   assert.match(res.body, /<h1>Your glucose data, in one clear view<\/h1>/);
+  assert.match(res.body, /<p class="dashboard-links">\s*<a href="\/register">Create account<\/a>\s*<a href="\/login">Sign in<\/a>\s*<a href="\/articles">Articles<\/a>/);
   assert.match(res.body, /Glucoscope displays glucose data for information only and is not a medical device\./);
 });
 

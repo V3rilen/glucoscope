@@ -1,10 +1,16 @@
 # Glucoscope
 
-A self-hosted, server-rendered web app for viewing and sharing blood glucose data. CGM readings arrive from xDrip+ through a Nightscout-compatible `/api/v1/entries` endpoint. Built with Node.js, Express, LiquidJS, and PostgreSQL using MVC architecture.
+A self-hosted, server-rendered web app for viewing and sharing blood glucose data. It is for people with diabetes and for the caregivers and clinicians they choose to share with.
 
-CSE 340 Web Backend Development final project.
+CGM readings arrive from xDrip+ through a Nightscout-compatible `/api/v1/entries` endpoint. Each person sees a dashboard with their current reading, a chart and basic stats, and can add fingerstick readings by hand. Patients invite caregivers (read-only, with day comments), accept care-link requests from clinicians, and can end access at any time. The site also has a Help Center of articles and a support-ticket system. Built with Node.js, Express, LiquidJS, and PostgreSQL using MVC architecture.
 
-> Work in progress. See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the design and roadmap.
+CSE 340 Web Backend Development final project. See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the design and roadmap.
+
+## User roles
+
+- **admin**: manages users (roles, disabling accounts, upload secrets), articles, site settings and support tickets. An admin cannot see anyone's glucose data.
+- **clinician**: sees only the patients who have accepted a care link. Can recommend articles to those patients and has the same comment ability as a caregiver.
+- **user**: sees their own data, invites caregivers, and files support tickets.
 
 ## Getting started
 
@@ -73,4 +79,6 @@ One account for each role. The password is not listed here.
 - No password reset: contact the site admin.
 - Registration reveals whether an email already has an account.
 - A deactivated account sees the normal sign-in error: contact the site admin.
-- Sign-in and registration are not rate-limited yet (T-016). Do not deploy publicly before it lands.
+- Sign-in and registration are not rate-limited (T-016, optional future work).
+- No carbs, insulin or exercise entry: the `events` and `event_types` tables exist but nothing uses them.
+- CSRF protection relies on `SameSite` cookies only ([ADR 0003](docs/decisions/0003-csrf-samesite-only.md)).
