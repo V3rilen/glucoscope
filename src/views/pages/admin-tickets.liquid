@@ -1,0 +1,41 @@
+{% layout 'main' %}
+{% block content %}
+  {% render 'admin-nav', current: 'tickets' %}
+  <h1>Tickets</h1>
+  <nav aria-label="Ticket status" class="admin-nav">
+    {% for f in filters %}<a href="{{ f.href }}"{% if f.current %} aria-current="page"{% endif %}>{{ f.label }}</a>{% endfor %}
+  </nav>
+
+  {% if tickets.size > 0 %}
+    <table class="readings-table">
+      <caption>{% if filterLabel %}{{ filterLabel }} tickets{% else %}All tickets{% endif %}</caption>
+      <thead>
+        <tr><th scope="col">Subject</th><th scope="col">Sent by</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Sent</th></tr>
+      </thead>
+      <tbody>
+        {% for t in tickets %}
+          <tr>
+            <td><a href="{{ t.href }}">{{ t.subject }}</a></td>
+            <td>{{ t.filer }}</td>
+            <td>{{ t.category }}</td>
+            <td>{{ t.status }}</td>
+            <td>{{ t.filed }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% elsif page > 1 %}
+    <p>No tickets on this page. <a href="{{ firstHref }}">Go to the first page</a></p>
+  {% elsif filterLabel %}
+    <p>No {{ filterLabel | downcase }} tickets.</p>
+  {% else %}
+    <p>No tickets yet.</p>
+  {% endif %}
+
+  {% if prevHref or nextHref %}
+    <nav aria-label="Pages" class="pager">
+      {% if prevHref %}<a href="{{ prevHref }}">Previous</a>{% endif %}
+      {% if nextHref %}<a href="{{ nextHref }}">Next</a>{% endif %}
+    </nav>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,80 @@
+{% layout 'main' %}
+{% block content %}
+  {% if admin %}{% render 'admin-nav', current: 'tickets' %}{% endif %}
+  <p><a href="{{ backHref }}">{% if admin %}Back to tickets{% else %}Back to my tickets{% endif %}</a></p>
+  <h1>{{ ticket.subject }}</h1>
+  <dl class="details">
+    <dt>Type</dt><dd>{{ ticket.category }}</dd>
+    <dt>Status</dt><dd>{{ ticket.status }}</dd>
+    {% if admin %}<dt>Sent by</dt><dd>{{ ticket.filerName }} ({{ ticket.filerEmail }})</dd>{% endif %}
+    <dt>Sent</dt><dd>{{ ticket.filed }}</dd>
+  </dl>
+
+  {% if actions.start or actions.complete or actions.wontComplete %}
+    <h2>Change status</h2>
+    <div class="ticket-actions">
+      {% if actions.start %}
+        <form method="post" action="{{ actions.start }}"><button type="submit">Mark in progress</button></form>
+      {% endif %}
+      {% if actions.complete %}
+        <details class="confirm" name="ticket-status">
+          <summary>Mark completed…</summary>
+          <div class="confirm__panel">
+            <p>Mark this ticket completed? The user can't reply after this. This can't be undone.</p>
+            <form method="post" action="{{ actions.complete }}"><button type="submit">Mark completed</button></form>
+          </div>
+        </details>
+      {% endif %}
+      {% if actions.wontComplete %}
+        <details class="confirm" name="ticket-status">
+          <summary>Won't complete…</summary>
+          <div class="confirm__panel">
+            <p>Mark this ticket won't complete? The user can't reply after this. This can't be undone.</p>
+            <form method="post" action="{{ actions.wontComplete }}"><button type="submit">Won't complete</button></form>
+          </div>
+        </details>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <h2>Messages</h2>
+  <ul class="comments">
+    {% for m in messages %}
+      <li>
+        <strong>{{ m.author }}</strong> <span class="hint">{{ m.when }}</span>
+        <p class="comment__body">{{ m.body }}</p>
+      </li>
+    {% endfor %}
+  </ul>
+
+  {% if replyAction %}
+    <h2>Reply</h2>
+    {% if error %}
+      <div class="error-summary" role="alert" tabindex="-1" id="error-summary">
+        <p>Please fix the following:</p>
+        <ul><li><a href="#reply-body">{{ error }}</a></li></ul>
+      </div>
+    {% endif %}
+    <form method="post" action="{{ replyAction }}" class="form form--wide">
+      <div class="field">
+        <label for="reply-body">Your reply</label>
+        {% render 'field-error', id: 'reply-body-error', message: error %}
+        <textarea id="reply-body" name="body" rows="4" maxlength="5000" required{% if error %} aria-invalid="true" aria-describedby="reply-body-error"{% endif %}>{{ body }}</textarea>
+      </div>
+      <button type="submit">Send reply</button>
+    </form>
+  {% elsif admin %}
+    <p>This ticket is closed, so it can't take new replies.</p>
+  {% else %}
+    <p>This ticket is closed, so it can't take new replies. If you still need help, <a href="/support/new">send a new ticket</a>.</p>
+  {% endif %}
+
+  <table class="readings-table">
+    <caption>History</caption>
+    <thead><tr><th scope="col" class="col-when">Date and time</th><th scope="col">Change</th><th scope="col">By</th></tr></thead>
+    <tbody>
+      {% for h in history %}<tr><td>{{ h.when }}</td><td>{{ h.what }}</td><td>{{ h.who }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="hint">Times are shown in {{ zone }}.</p>
+{% endblock %}

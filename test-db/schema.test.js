@@ -9,7 +9,7 @@ import os from "node:os";
 import { applyMigrations } from "../database/lib/migrator.js";
 
 const MIGRATIONS = path.resolve(import.meta.dirname, "../database/migrations");
-const TABLES = ["article_likes", "article_recommendations", "article_saves", "articles", "care_link_history", "care_links", "day_comments", "event_types", "events", "glucose_readings", "roles", "schema_migrations", "session", "site_settings", "users"];
+const TABLES = ["article_likes", "article_recommendations", "article_saves", "articles", "care_link_history", "care_links", "day_comments", "event_types", "events", "glucose_readings", "roles", "schema_migrations", "session", "site_settings", "support_tickets", "ticket_history", "ticket_messages", "users"];
 let client;
 
 before(async () => { client = await connectTestDatabase(); });
@@ -48,10 +48,10 @@ const failUser = (roleId, cols, named = false) => {
 };
 const addType = async (name = "Probe") => (await client.query("INSERT INTO event_types (name, unit) VALUES ($1, 'g') RETURNING id", [name])).rows[0].id;
 
-test("AC1 migrations create exactly the fourteen tables (seven in v1, three in T-022, three in T-023, one in T-024), and a rerun applies nothing", async () => {
+test("AC1 migrations create exactly the seventeen tables (seven in v1, three in T-022, three in T-023, one in T-024, three in T-028), and a rerun applies nothing", async () => {
   const tables = (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
   assert.deepEqual(tables, TABLES);
-  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(await historyVersions(client), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.deepEqual(await applyMigrations(client, MIGRATIONS), [], "nothing pending on the second run");
   const invalid = await client.query("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid");
   assert.equal(invalid.rowCount, 0);
@@ -167,7 +167,9 @@ test("AC4 every foreign key has the reviewed ON DELETE rule, and deletes behave"
     "articles.author_id=n",
     "care_link_history.care_link_id=c", "care_link_history.changed_by=n", "care_links.caregiver_id=c", "care_links.patient_id=c",
     "day_comments.author_id=n", "day_comments.patient_id=c",
-    "events.event_type_id=r", "events.user_id=c", "glucose_readings.user_id=c", "users.role_id=r",
+    "events.event_type_id=r", "events.user_id=c", "glucose_readings.user_id=c",
+    "support_tickets.user_id=c", "ticket_history.changed_by=n", "ticket_history.ticket_id=c", "ticket_messages.author_id=n", "ticket_messages.ticket_id=c",
+    "users.role_id=r",
   ]);
 
   await client.query("BEGIN");
@@ -186,7 +188,7 @@ test("AC4 every foreign key has the reviewed ON DELETE rule, and deletes behave"
 
 test("AC5 the updated_at trigger moves updated_at on every table that has the column", async () => {
   const withColumn = (await client.query("SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'updated_at' ORDER BY 1")).rows.map((r) => r.table_name);
-  assert.deepEqual(withColumn, ["articles", "care_links", "day_comments", "events", "site_settings", "users"]);
+  assert.deepEqual(withColumn, ["articles", "care_links", "day_comments", "events", "site_settings", "support_tickets", "users"]);
   const roleId = await addRole();
   const userId = await addUser(roleId);
   const typeId = await addType();
@@ -311,5 +313,41 @@ test("T-023 articles: slug, title, body and status checks; one save and one like
   const p2 = await addUser(roleId);
   await client.query("INSERT INTO article_recommendations (patient_id, article_id) VALUES ($1, $2)", [p2, id]);
   assert.equal(await failure("INSERT INTO article_recommendations (patient_id, article_id) VALUES ($1, $2)", [p2, id], true), "23505 article_recommendations_pkey");
+  await client.query("ROLLBACK");
+});
+
+test("T-028 support tickets: checks, double-submit guards, and deletes (filer cascades, admin set null)", async () => {
+  await client.query("BEGIN");
+  const roleId = await addRole();
+  const u = await addUser(roleId, "u@example.test");
+  const admin = await addUser(roleId, "admin@example.test");
+  const ticket = (subject, { category = "bug", status = "open" } = {}) =>
+    failure("INSERT INTO support_tickets (user_id, category, subject, status) VALUES ($1, $2, $3, $4)", [u, category, subject, status], true);
+  assert.equal(await ticket(""), "23514 support_tickets_subject_length");
+  assert.equal(await ticket("s".repeat(151)), "23514 support_tickets_subject_length");
+  assert.equal(await ticket("ok", { category: "nope" }), "23514 support_tickets_category_check");
+  assert.equal(await ticket("ok", { status: "assigned" }), "23514 support_tickets_status_check");
+  const id = (await client.query("INSERT INTO support_tickets (user_id, category, subject) VALUES ($1, 'bug', 'Same') RETURNING id", [u])).rows[0].id;
+  assert.equal(await ticket("Same"), "23505 support_tickets_active_once");
+  assert.equal(await ticket("Same", { category: "help" }), null, "another category is another ticket");
+  await client.query("UPDATE support_tickets SET status = 'in_progress' WHERE id = $1", [id]);
+  assert.equal(await ticket("Same"), "23505 support_tickets_active_once", "in progress is still active");
+  await client.query("UPDATE support_tickets SET status = 'completed' WHERE id = $1", [id]);
+  assert.equal(await ticket("Same"), null, "a closed ticket frees the key");
+
+  const msg = (author, body) => failure("INSERT INTO ticket_messages (ticket_id, author_id, body) VALUES ($1, $2, $3)", [id, author, body], true);
+  assert.equal(await msg(u, ""), "23514 ticket_messages_body_length");
+  assert.equal(await msg(u, "m".repeat(5001)), "23514 ticket_messages_body_length");
+  await client.query("INSERT INTO ticket_messages (ticket_id, author_id, body) VALUES ($1, $2, $4), ($1, $3, $4), ($1, $3, 'again')", [id, u, admin, "m".repeat(5000)]);
+  assert.equal(await msg(admin, "m".repeat(5000)), "23505 ticket_messages_once");
+  assert.equal(await failure("INSERT INTO ticket_history (ticket_id, to_status) VALUES ($1, 'assigned')", [id], true), "23514 ticket_history_to_status_check");
+  await client.query("INSERT INTO ticket_history (ticket_id, from_status, to_status, changed_by) VALUES ($1, NULL, 'open', $2), ($1, 'open', 'in_progress', $3)", [id, u, admin]);
+
+  // Deleting the admin keeps their replies and history rows (SET NULL); deleting the filer removes everything.
+  await client.query("DELETE FROM users WHERE id = $1", [admin]);
+  assert.equal((await client.query("SELECT count(*)::int AS n FROM ticket_messages WHERE author_id IS NULL")).rows[0].n, 2);
+  assert.equal((await client.query("SELECT count(*)::int AS n FROM ticket_history WHERE changed_by IS NULL")).rows[0].n, 1);
+  await client.query("DELETE FROM users WHERE id = $1", [u]);
+  assert.equal((await client.query("SELECT (SELECT count(*) FROM support_tickets) + (SELECT count(*) FROM ticket_messages) + (SELECT count(*) FROM ticket_history) AS n")).rows[0].n, "0");
   await client.query("ROLLBACK");
 });

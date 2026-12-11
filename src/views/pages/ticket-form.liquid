@@ -1,0 +1,38 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>New ticket</h1>
+  {% if errors.category or errors.subject or errors.body %}
+    <div class="error-summary" role="alert" tabindex="-1" id="error-summary">
+      <p>Please fix the following:</p>
+      <ul>
+        {% if errors.category %}<li><a href="#category-{{ categories.first.value }}">{{ errors.category }}</a></li>{% endif %}
+        {% if errors.subject %}<li><a href="#ticket-subject">{{ errors.subject }}</a></li>{% endif %}
+        {% if errors.body %}<li><a href="#ticket-body">{{ errors.body }}</a></li>{% endif %}
+      </ul>
+    </div>
+  {% endif %}
+  <form method="post" action="/support" class="form form--wide">
+    <fieldset class="field"{% if errors.category %} aria-describedby="category-error"{% endif %}>
+      <legend>What is this about?</legend>
+      {% render 'field-error', id: 'category-error', message: errors.category %}
+      {% for c in categories %}
+        <label><input id="category-{{ c.value }}" type="radio" name="category" value="{{ c.value }}" required{% if values.category == c.value %} checked{% endif %}> {{ c.label }}</label>
+      {% endfor %}
+    </fieldset>
+    <div class="field">
+      <label for="ticket-subject">Subject</label>
+      {% render 'field-error', id: 'ticket-subject-error', message: errors.subject %}
+      <input id="ticket-subject" name="subject" type="text" maxlength="150" required value="{{ values.subject }}"{% if errors.subject %} aria-invalid="true" aria-describedby="ticket-subject-error"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="ticket-body">Description</label>
+      <p class="hint" id="ticket-body-hint">Admins will read this. Don't include your password.</p>
+      {% render 'field-error', id: 'ticket-body-error', message: errors.body %}
+      <textarea id="ticket-body" name="body" rows="8" maxlength="5000" required aria-describedby="ticket-body-hint{% if errors.body %} ticket-body-error{% endif %}"{% if errors.body %} aria-invalid="true"{% endif %}>{{ values.body }}</textarea>
+    </div>
+    <div class="form-actions">
+      <button type="submit">Send ticket</button>
+      <a href="/support">Cancel</a>
+    </div>
+  </form>
+{% endblock %}

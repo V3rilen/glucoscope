@@ -1,0 +1,26 @@
+{% layout 'main' %}
+{% block content %}
+  <h1>My tickets</h1>
+  <p class="lead">Report a bug, ask for a feature, or get help with {{ siteName }}.</p>
+  <p class="dashboard-links"><a href="/support/new">New ticket</a></p>
+  {% if tickets.size > 0 %}
+    <table class="readings-table">
+      <caption>Tickets you have sent</caption>
+      <thead>
+        <tr><th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Sent</th></tr>
+      </thead>
+      <tbody>
+        {% for t in tickets %}
+          <tr>
+            <td><a href="{{ t.href }}">{{ t.subject }}</a></td>
+            <td>{{ t.category }}</td>
+            <td>{{ t.status }}</td>
+            <td>{{ t.filed }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>You don't have any tickets.</p>
+  {% endif %}
+{% endblock %}

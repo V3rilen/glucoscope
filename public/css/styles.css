@@ -209,3 +209,12 @@ fieldset.field input[type="radio"] { width: auto; margin: 0; padding: 0; border:
 .article__body { overflow-wrap: anywhere; }
 .article__body pre { overflow-x: auto; }
 .article-actions { display: flex; gap: 0.75rem; margin: 1.5rem 0; }
+/* T-028: the admin status controls on a ticket page. They stack, and each confirm opens in the normal flow just below
+   its own button, so the buttons never move sideways and two open confirms can never cover each other in any browser
+   (owner, 2026-12-11). name="ticket-status" on the <details> keeps only one open where the browser supports it. */
+.ticket-actions { margin-bottom: 1rem; }
+.ticket-actions > * + * { margin-top: 0.75rem; }
+/* The buttons share one width, and the confirm toggles look like the "Mark in progress" button (owner, 2026-12-11). */
+.ticket-actions > form button[type="submit"], .ticket-actions .confirm summary { display: inline-block; min-width: 12rem; text-align: center; }
+.ticket-actions .confirm summary { padding: 0.5rem 1.25rem; background: var(--color-brand); color: #fff; text-decoration: none; }
+.ticket-actions .confirm__panel { max-width: 22rem; }
