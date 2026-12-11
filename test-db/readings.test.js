@@ -97,7 +97,7 @@ test("AC3 the list is newest first, CGM-free, 25 a page", async () => {
 
   const one = (await b.get(list(u))).body;
   assert.equal(edits(one), 25);
-  assert.doesNotMatch(one, /333/);
+  assert.doesNotMatch(one, /<td>333<\/td>/); // as the table prints it; a bare /333/ can match a reading id in the links
   assert.ok(one.indexOf("<td>125</td>") < one.indexOf("<td>124</td>"), "newest first");
   assert.doesNotMatch(one, /<td>100<\/td>/);
   assert.match(one, /<a href="\/patients\/\d+\/readings\?page=2">Next<\/a>/);
@@ -195,7 +195,7 @@ test("AC6 (I8) another patient's id on every route is 404 with no health-data qu
       const before = healthQueries();
       const res = method === "GET" ? await b.get(p) : await b.post(p, VALID);
       assert.equal(res.status, 404, `${method} ${p}`);
-      assert.doesNotMatch(res.body, /287/);
+      assert.doesNotMatch(res.body, /<td>287<\/td>|value="287"|\b287 mg\/dL/); // as a page prints it; ids in the URL can't match
       assert.equal(healthQueries(), before, `no health query for ${method} ${p}`);
     }
   }

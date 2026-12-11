@@ -63,7 +63,7 @@ test("AC3 (I8) someone else's id, from any role, and malformed ids are 404 with 
       const before = healthQueries();
       const res = await b.get(p);
       assert.equal(res.status, 404, p);
-      assert.doesNotMatch(res.body, /287/);
+      assert.doesNotMatch(res.body, /\b287 mg\/dL/);
       assert.equal(healthQueries(), before, `no health query for ${p}`);
     }
   }
@@ -89,7 +89,8 @@ test("AC4 own dashboard shows the newest reading with arrow words, class and age
   assert.match(res.body, /<svg viewBox="0 0 800 300" role="img" aria-labelledby="chart-title chart-desc">/);
   assert.match(res.body, /<title id="chart-title">Glucose, last 24 hours<\/title>/);
   assert.match(res.body, /<desc id="chart-desc">2 CGM readings, lowest 123 mg\/dL, highest 150 mg\/dL\.<\/desc>/);
-  assert.doesNotMatch(res.body, /287/);
+  // Every reading on this page is printed as "<n> mg/dL"; a bare /287/ also matched chart tick coordinates such as x="287.7".
+  assert.doesNotMatch(res.body, /\b287 mg\/dL/);
 });
 
 test("AC5 stats are exact, inclusive at the target edges, against site defaults or the user's range; future rows excluded", async () => {
